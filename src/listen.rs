@@ -108,6 +108,15 @@ fn handle_roomredactionevent(ev: &RoomRedactionEvent, context: &Ctx<EvHandlerCon
     }
 }
 
+/// The thread a message belongs to, for printing after the message.
+/// Empty for a message outside of a thread, so that those lines stay as they are.
+fn thread_note(content: &RoomMessageEventContent) -> String {
+    match content.thread() {
+        Some(thread) => format!(", thread root {:?}", thread.event_id),
+        None => String::new(),
+    }
+}
+
 /// Lower-level utility function to handle originalsyncmessagelikeevent
 fn handle_originalsyncmessagelikeevent(
     ev: &OriginalSyncMessageLikeEvent<RoomMessageEventContent>,
@@ -126,6 +135,7 @@ fn handle_originalsyncmessagelikeevent(
     if context.whoami != ev.sender || context.listen_self {
         // The compiler knows that it is RoomMessageEventContent, because it comes from room::messages()
         // print_type_of(&originalmessagelikeevent.content); // ruma_common::events::room::message::RoomMessageEventContent
+        let thread = thread_note(&ev.content);
         match ev.content.msgtype.to_owned() {
             MessageType::Text(textmessageeventcontent) => {
                 // debug!("Msg of type Text");
@@ -136,8 +146,8 @@ fn handle_originalsyncmessagelikeevent(
                     ..
                 } = textmessageeventcontent;
                 println!(
-                    "Message: type Text: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}",
-                    body, room_id, ev.sender, ev.event_id, formatted,
+                    "Message: type Text: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, formatted, thread,
                 );
             }
             MessageType::File(filemessageeventcontent) => {
@@ -152,8 +162,8 @@ fn handle_originalsyncmessagelikeevent(
                     ..
                 } = filemessageeventcontent;
                 println!(
-                    "Message: type File: body {:?}, room {:?}, sender {:?}, event id {:?}, filename {:?}, source {:?}, info {:?}",
-                    body, room_id, ev.sender, ev.event_id, filename, source, info,
+                    "Message: type File: body {:?}, room {:?}, sender {:?}, event id {:?}, filename {:?}, source {:?}, info {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, filename, source, info, thread,
                 );
             }
             MessageType::Image(imagemessageeventcontent) => {
@@ -162,8 +172,8 @@ fn handle_originalsyncmessagelikeevent(
                     body, source, info, ..
                 } = imagemessageeventcontent;
                 println!(
-                    "Message: type Image: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}",
-                    body, room_id, ev.sender, ev.event_id, source, info,
+                    "Message: type Image: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, source, info, thread,
                 );
             }
             MessageType::Audio(audiomessageeventcontent) => {
@@ -172,8 +182,8 @@ fn handle_originalsyncmessagelikeevent(
                     body, source, info, ..
                 } = audiomessageeventcontent;
                 println!(
-                    "Message: type Audio: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}",
-                    body, room_id, ev.sender, ev.event_id, source, info,
+                    "Message: type Audio: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, source, info, thread,
                 );
             }
             MessageType::Video(videomessageeventcontent) => {
@@ -182,8 +192,8 @@ fn handle_originalsyncmessagelikeevent(
                     body, source, info, ..
                 } = videomessageeventcontent;
                 println!(
-                    "Message: type Video: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}",
-                    body, room_id, ev.sender, ev.event_id, source, info,
+                    "Message: type Video: body {:?}, room {:?}, sender {:?}, event id {:?}, source {:?}, info {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, source, info, thread,
                 );
             }
             MessageType::Notice(noticemessageeventcontent) => {
@@ -191,8 +201,8 @@ fn handle_originalsyncmessagelikeevent(
                     body, formatted, ..
                 } = noticemessageeventcontent;
                 println!(
-                    "Message: type Notice: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}",
-                    body, room_id, ev.sender, ev.event_id, formatted,
+                    "Message: type Notice: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, formatted, thread,
                 );
             }
             MessageType::Emote(emotemessageeventcontent) => {
@@ -200,8 +210,8 @@ fn handle_originalsyncmessagelikeevent(
                     body, formatted, ..
                 } = emotemessageeventcontent;
                 println!(
-                    "Message: type Emote: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}",
-                    body, room_id, ev.sender, ev.event_id, formatted,
+                    "Message: type Emote: body {:?}, room {:?}, sender {:?}, event id {:?}, formatted {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, formatted, thread,
                 );
             }
             MessageType::Location(locationmessageeventcontent) => {
@@ -213,8 +223,8 @@ fn handle_originalsyncmessagelikeevent(
                     ..
                 } = locationmessageeventcontent;
                 println!(
-                    "Message: type Location: body {:?}, room {:?}, sender {:?}, event id {:?}, geo_uri {:?}, message {:?}, location {:?}",
-                    body, room_id, ev.sender, ev.event_id, geo_uri, message, location
+                    "Message: type Location: body {:?}, room {:?}, sender {:?}, event id {:?}, geo_uri {:?}, message {:?}, location {:?}{}",
+                    body, room_id, ev.sender, ev.event_id, geo_uri, message, location, thread
                 );
             }
             _ => {
@@ -1023,5 +1033,20 @@ pub(crate) async fn listen_all(
         Err(Error::ListenFailed)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use matrix_sdk::ruma::{events::relation::Thread, events::room::message::Relation, EventId};
+
+    #[test]
+    fn test_thread_note_names_the_root_only_inside_a_thread() {
+        let mut content = RoomMessageEventContent::text_plain("hello");
+        assert_eq!(thread_note(&content), "");
+        let root = EventId::parse("$root").unwrap();
+        content.relates_to = Some(Relation::Thread(Thread::plain(root.clone(), root)));
+        assert_eq!(thread_note(&content), ", thread root \"$root\"");
     }
 }

@@ -466,7 +466,8 @@ Options:
           tail'. The option 'all' gets all messages available, old and new.
           Unlike 'once' and 'forever' that listen in ALL rooms, 'tail' and
           'all' listen only to the room specified in the credentials file or
-          the --room options
+          the --room options. Messages that are part of a thread name the root
+          of their thread
 
           Possible values:
           - never:   Never: Indicates to not listen, default
@@ -492,7 +493,8 @@ Options:
           is not set it will print less than N messages in many cases because N
           messages are obtained, but some of them are discarded by default if
           they are from the user itself. Look at '--listen' as this option is
-          related to '--tail'
+          related to '--tail'. Messages that are part of a thread name the root
+          of their thread
 
           [default: 0]
 

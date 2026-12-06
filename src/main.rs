@@ -1321,7 +1321,8 @@ pub struct Args {
     /// 'all' gets all messages available, old and new. Unlike
     /// 'once' and 'forever' that listen in ALL rooms, 'tail'
     /// and 'all' listen only to the room specified in the
-    /// credentials file or the --room options.
+    /// credentials file or the --room options. Messages that
+    /// are part of a thread name the root of their thread.
     #[arg(short, long, value_enum,
         value_name = "LISTEN_TYPE",
         default_value_t = Listen::default(), ignore_case = true, )]
@@ -1340,7 +1341,8 @@ pub struct Args {
     /// cases because N messages are obtained, but some of
     /// them are discarded by default if they are from the
     /// user itself. Look at '--listen' as this option is
-    /// related to '--tail'.
+    /// related to '--tail'. Messages that are part of a
+    /// thread name the root of their thread.
     #[arg(long, default_value_t = 0u64)]
     tail: u64,
 
