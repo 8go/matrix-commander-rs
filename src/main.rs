@@ -83,10 +83,10 @@ use crate::mclient::{
     get_avatar, get_avatar_url, get_display_name, get_masterkey, get_profile, get_room_info,
     invited_rooms, is_hashed_room_id, joined_members, joined_rooms, left_rooms, login, logout,
     logout_local, media_delete, media_download, media_mxc_to_http, media_upload, message,
-    replace_star_with_rooms, restore_credentials, restore_login, room_ban, room_create,
-    room_enable_encryption, room_forget, room_get_state, room_get_visibility, room_invite,
-    room_join, room_kick, room_leave, room_resolve_alias, room_unban, rooms, set_avatar,
-    set_avatar_url, set_display_name, unset_avatar_url, verify,
+    parse_event_id, replace_star_with_rooms, restore_credentials, restore_login, room_ban,
+    room_create, room_enable_encryption, room_forget, room_get_state, room_get_visibility,
+    room_invite, room_join, room_kick, room_leave, room_resolve_alias, room_unban, rooms,
+    set_avatar, set_avatar_url, set_display_name, unset_avatar_url, verify,
 };
 
 // import matrix-sdk Client related code related to receiving messages and listening
@@ -1212,9 +1212,9 @@ pub struct Args {
     /// the root of the thread. The root is the message the
     /// thread hangs on, e.g. the question that was asked. If
     /// the root has no thread yet, a new thread is started.
-    /// Use it together with '--message' and exactly one
-    /// '--room', because a thread lives in a single room. It
-    /// is not used for '--file'.
+    /// Use it together with '--message' or with '--tail', and
+    /// exactly one '--room', because a thread lives in a
+    /// single room. It is not used for '--file'.
     /// Event ids are printed when a message is sent, and by
     /// '--tail' and '--listen'. Add '--listen-self' to the
     /// latter to see the ids of your own messages.
@@ -1340,6 +1340,9 @@ pub struct Args {
     /// user itself. Look at '--listen' as this option is
     /// related to '--tail'. Messages that are part of a
     /// thread name the root of their thread.
+    /// With '--thread <EVENT_ID>' it reads that thread of
+    /// the room instead: the root of the thread and up to N
+    /// of its replies, oldest first.
     #[arg(long, default_value_t = 0u64)]
     tail: u64,
 
@@ -2953,10 +2956,13 @@ fn trim_newline(s: &mut String) -> &mut String {
     s
 }
 
-/// '--thread' sends a message, so there must be a message to send.
+/// '--thread' sends a message or reads a thread,
+/// so there must be a message to send or a tail to read.
 fn check_thread(ap: &Args) -> Result<(), Error> {
-    if ap.thread.is_some() && ap.message.is_empty() {
-        Err(Error::UnsupportedCliParameter("--thread needs --message"))
+    if ap.thread.is_some() && ap.message.is_empty() && ap.tail == 0 && !ap.listen.is_tail() {
+        Err(Error::UnsupportedCliParameter(
+            "--thread needs --message or --tail",
+        ))
     } else {
         Ok(())
     }
@@ -3148,6 +3154,10 @@ pub(crate) async fn cli_listen_forever(client: &Client, ap: &Args) -> Result<(),
 /// Handle the --listen tail CLI argument
 pub(crate) async fn cli_listen_tail(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Listen Tail chosen.");
+    let thread = match ap.thread.as_deref() {
+        Some(thread) => Some(parse_event_id(thread, "--thread")?),
+        None => None,
+    };
     listen_tail(
         client,
         &ap.room,
@@ -3155,6 +3165,7 @@ pub(crate) async fn cli_listen_tail(client: &Client, ap: &Args) -> Result<(), Er
         ap.listen_self,
         crate::whoami(ap),
         ap.output,
+        thread.as_deref(),
     )
     .await // returning
 }
@@ -4477,7 +4488,7 @@ mod tests {
     }
 
     #[test]
-    fn test_thread_needs_message() {
+    fn test_thread_needs_message_or_tail() {
         let mut args = Args::default();
         assert!(check_thread(&args).is_ok());
         args.thread = Some("$root".to_string());
@@ -4485,8 +4496,33 @@ mod tests {
             check_thread(&args),
             Err(Error::UnsupportedCliParameter(_))
         ));
+        args.tail = 5;
+        assert!(check_thread(&args).is_ok());
+        args.tail = 0;
         args.message = vec!["hello".to_string()];
         assert!(check_thread(&args).is_ok());
+    }
+
+    #[test]
+    fn test_tail_of_a_thread_needs_one_room() {
+        let client = aw!(Client::builder()
+            .homeserver_url("https://example.org")
+            .build())
+        .unwrap();
+        let whoami = matrix_sdk::ruma::UserId::parse("@test:example.org").unwrap();
+        let root = matrix_sdk::ruma::EventId::parse("$root").unwrap();
+        let two_rooms = vec!["!a:example.org".to_string(), "!b:example.org".to_string()];
+        // A thread lives in exactly one room.
+        let result = aw!(listen_tail(
+            &client,
+            &two_rooms,
+            5,
+            false,
+            whoami,
+            Output::Text,
+            Some(&root)
+        ));
+        assert!(matches!(result, Err(Error::UnsupportedCliParameter(_))));
     }
 
     #[test]

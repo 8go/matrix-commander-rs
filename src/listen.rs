@@ -28,10 +28,10 @@ use matrix_sdk::{
     config::SyncSettings,
     deserialized_responses::{TimelineEvent, TimelineEventKind},
     event_handler::Ctx,
-    // SessionMeta,
-    room::MessagesOptions,
     // room
     room::Room,
+    // SessionMeta,
+    room::{IncludeRelations, MessagesOptions, RelationsOptions},
     // ruma::
     ruma::{
         api::client::{
@@ -39,6 +39,8 @@ use matrix_sdk::{
             sync::sync_events::v3::Filter,
             // sync::sync_events,
         },
+        api::Direction,
+        events::relation::RelationType,
         events::{
             room::{
                 encrypted::{
@@ -61,7 +63,7 @@ use matrix_sdk::{
             AnyMessageLikeEvent, AnyTimelineEvent, MessageLikeEvent, OriginalSyncMessageLikeEvent,
             RedactedMessageLikeEvent, SyncMessageLikeEvent,
         },
-        OwnedRoomId, OwnedUserId, RoomId, UInt,
+        EventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
     },
     Client,
 };
@@ -799,11 +801,54 @@ fn print_timeline_event(
     true
 }
 
+/// Print the root of a thread and up to `number` of its events, oldest first.
+/// Returns the number of events that could not be decrypted.
+async fn print_thread(
+    room: &Room,
+    root: &EventId,
+    number: u64,
+    roomid: &RoomId,
+    ctx: &Ctx<EvHandlerContext>,
+) -> Result<u32, Error> {
+    let mut utd_count = 0u32;
+    let root_event = room.event(root, None).await.map_err(|ref e| {
+        error!(
+            "Error: could not fetch the root {:?} of the thread. Error reported is {:?}.",
+            root, e
+        );
+        Error::Custom("The event given for --thread was not found in the room")
+    })?;
+    if !print_timeline_event(&root_event, roomid, ctx) {
+        utd_count += 1;
+    }
+    // The server returns the newest events of the thread first.
+    let options = RelationsOptions {
+        from: None,
+        dir: Direction::Backward,
+        limit: UInt::new(number),
+        include_relations: IncludeRelations::RelationsOfType(RelationType::Thread),
+        recurse: true,
+    };
+    let relations = room.relations(root.to_owned(), options).await?;
+    for event in relations.chunk.iter().rev() {
+        // The root is printed already, in case the server includes it.
+        if event.event_id() == Some(root) {
+            continue;
+        }
+        if !print_timeline_event(event, roomid, ctx) {
+            utd_count += 1;
+        }
+    }
+    Ok(utd_count)
+}
+
 /// Get last N messages from some specified rooms once, then go on.
 /// Listens to the room(s) specified in the argument, prints the last N messages.
 /// The read messages can be already read ones or new unread ones.
 /// Then it returns. Less than N messages might be printed if the messages do not exist.
 /// Running it twice in a row (while no new messages were sent) should deliver the same output, response.
+/// With `thread` set, it prints the root of that thread and the last N events of the thread,
+/// and `roomnames` must be exactly one room.
 pub(crate) async fn listen_tail(
     client: &Client,
     roomnames: &Vec<String>, // roomId
@@ -811,6 +856,7 @@ pub(crate) async fn listen_tail(
     listen_self: bool,       // listen to my own messages?
     whoami: OwnedUserId,
     output: Output,
+    thread: Option<&EventId>,
 ) -> Result<(), Error> {
     info!(
         "mclient::listen_tail(): listen_self {}, roomnames {:?}",
@@ -818,6 +864,12 @@ pub(crate) async fn listen_tail(
     );
     if roomnames.is_empty() {
         return Err(Error::MissingRoom);
+    }
+    // A thread lives in exactly one room.
+    if thread.is_some() && roomnames.len() != 1 {
+        return Err(Error::UnsupportedCliParameter(
+            "--thread needs exactly one --room",
+        ));
     }
 
     // We are *not* using the event manager, no sync()!
@@ -871,9 +923,14 @@ pub(crate) async fn listen_tail(
 
     let mut utd_count = 0u32;
     for roomid in roomids.iter() {
+        let jroom = client.get_room(roomid.clone().as_ref()).unwrap();
+        if let Some(root) = thread {
+            // Read this one thread instead of the room.
+            utd_count += print_thread(&jroom, root, number, roomid, &ctx).await?;
+            continue;
+        }
         let mut options = MessagesOptions::backward(); // .from("t47429-4392820_219380_26003_2265");
         options.limit = UInt::new(number).unwrap();
-        let jroom = client.get_room(roomid.clone().as_ref()).unwrap();
         let msgs = jroom.messages(options).await;
         // debug!("\n\nmsgs = {:?} \n\n", msgs);
         let chunk = msgs.unwrap().chunk;

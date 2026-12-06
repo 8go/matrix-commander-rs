@@ -2485,18 +2485,18 @@ fn thread_relation(root: &EventId) -> Thread {
     Thread::plain(root.to_owned(), root.to_owned())
 }
 
-/// Turn the root of a thread as given on the command line into an event id.
+/// Turn an event id as given on the command line into a real event id.
 /// As for the '!' of room ids, a '\' is accepted as an escape of the '$'
 /// that event ids start with.
-fn parse_thread_root(thread: &str) -> Result<OwnedEventId, Error> {
-    match EventId::parse(thread.replace("\\$", "$")) {
+pub(crate) fn parse_event_id(id: &str, option: &'static str) -> Result<OwnedEventId, Error> {
+    match EventId::parse(id.replace("\\$", "$")) {
         Ok(event_id) => Ok(event_id),
         Err(ref e) => {
             error!(
-                "Error: invalid event id {:?} for --thread. Error reported is {:?}.",
-                thread, e
+                "Error: invalid event id {:?} for {}. Error reported is {:?}.",
+                id, option, e
             );
-            Error::custom("Invalid event id for --thread")
+            Error::custom("Invalid event id given on the command line")
         }
     }
 }
@@ -2537,7 +2537,7 @@ pub(crate) async fn message(
                     "--thread needs exactly one --room",
                 ));
             }
-            Some(parse_thread_root(root)?)
+            Some(parse_event_id(root, "--thread")?)
         }
         None => None,
     };
@@ -3074,17 +3074,17 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_thread_root() {
+    fn test_parse_event_id() {
         let id = "$x7FgDqW0bZUsxyPngDcWQN-_";
-        assert_eq!(parse_thread_root(id).unwrap().as_str(), id);
+        assert_eq!(parse_event_id(id, "--thread").unwrap().as_str(), id);
         // '\' may escape the '$', as it may escape the '!' of room ids.
         assert_eq!(
-            parse_thread_root(r"\$x7FgDqW0bZUsxyPngDcWQN-_")
+            parse_event_id(r"\$x7FgDqW0bZUsxyPngDcWQN-_", "--thread")
                 .unwrap()
                 .as_str(),
             id
         );
-        assert!(parse_thread_root("x7FgDqW0bZUsxyPngDcWQN-_").is_err());
-        assert!(parse_thread_root("").is_err());
+        assert!(parse_event_id("x7FgDqW0bZUsxyPngDcWQN-_", "--thread").is_err());
+        assert!(parse_event_id("", "--thread").is_err());
     }
 }

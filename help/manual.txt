@@ -389,13 +389,13 @@ Options:
           argument, the event id of the root of the thread. The root is the
           message the thread hangs on, e.g. the question that was asked. If the
           root has no thread yet, a new thread is started. Use it together with
-          '--message' and exactly one '--room', because a thread lives in a
-          single room. It is not used for '--file'. Event ids are printed when
-          a message is sent, and by '--tail' and '--listen'. Add
-          '--listen-self' to the latter to see the ids of your own messages.
-          Event ids start with a '$' sign. Quote the id, or escape the '$' with
-          a backslash, because some shells use '$' for variables. Example:
-          --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
+          '--message' or with '--tail', and exactly one '--room', because a
+          thread lives in a single room. It is not used for '--file'. Event ids
+          are printed when a message is sent, and by '--tail' and '--listen'.
+          Add '--listen-self' to the latter to see the ids of your own
+          messages. Event ids start with a '$' sign. Quote the id, or escape
+          the '$' with a backslash, because some shells use '$' for variables.
+          Example: --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
           \$x7FgDqW0bZUsxyPngDcWQN
 
   -f, --file [<FILE>...]
@@ -494,7 +494,9 @@ Options:
           messages are obtained, but some of them are discarded by default if
           they are from the user itself. Look at '--listen' as this option is
           related to '--tail'. Messages that are part of a thread name the root
-          of their thread
+          of their thread. With '--thread <EVENT_ID>' it reads that thread of
+          the room instead: the root of the thread and up to N of its replies,
+          oldest first
 
           [default: 0]
 
