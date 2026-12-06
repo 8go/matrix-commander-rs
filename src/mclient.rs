@@ -1390,6 +1390,24 @@ pub(crate) async fn room_create(
         match client.create_room(request).await {
             Ok(created_room) => {
                 debug!("create_room succeeded, result is {:?}.", created_room);
+                // The join rules of a freshly created room are only known locally
+                // once the room came down a sync. A sync right after create_room
+                // may return before that, so long-poll up to 3 times, so that
+                // is_public() reports what the server actually set.
+                let mut tries = 0;
+                while created_room.is_public().is_none() && tries < 3 {
+                    tries += 1;
+                    match client
+                        .sync_once(SyncSettings::new().timeout(Duration::from_secs(10)))
+                        .await
+                    {
+                        Ok(_) => debug!("Synced after create_room, try {}.", tries),
+                        Err(ref e) => {
+                            warn!("Sync after create_room failed: {:?}.", e);
+                            break;
+                        }
+                    }
+                }
                 print_json(
                     &json::object!(
                         room_id: created_room.room_id().to_string(),
@@ -1399,16 +1417,10 @@ pub(crate) async fn room_create(
                         invited: <std::string::String as AsRef<str>>::as_ref(&users2[i]),
                         direct: created_room.is_direct().await.unwrap_or(is_dm),
                         encrypted: format!("{:?}", created_room.encryption_state()),
-                        // The join rules of a freshly created room may not be known
-                        // locally yet, then is_public() returns None. Fall back to the
-                        // visibility that was requested.
-                        visibility: if created_room
-                            .is_public()
-                            .unwrap_or(matches!(visibility, Visibility::Public))
-                        {
-                            "Public"
-                        } else {
-                            "Private"
+                        visibility: match created_room.is_public() {
+                            Some(true) => "Public",
+                            Some(false) => "Private",
+                            None => "Unknown",
                         },
                     ),
                     output,
