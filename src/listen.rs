@@ -723,7 +723,6 @@ pub(crate) async fn listen_tail(
     };
     let ctx = Ctx(context);
 
-    let mut err_count = 0u32;
     let mut utd_count = 0u32;
     for roomid in roomids.iter() {
         let mut options = MessagesOptions::backward(); // .from("t47429-4392820_219380_26003_2265");
@@ -778,9 +777,7 @@ pub(crate) async fn listen_tail(
                             roomid, sender, event_id,
                         );
                     }
-                    // Count UTD events separately (not in err_count), so that
-                    // undecryptable history does not make the command return
-                    // NotImplementedYet and exit non-zero.
+                    // Count UTD events, so that they can be reported at the end.
                     utd_count += 1;
                     continue;
                 }
@@ -869,8 +866,15 @@ pub(crate) async fn listen_tail(
                         }
                         // and many more
                         _ => {
-                            warn!("MessageLike type is not handle. Not implemented yet.");
-                            err_count += 1;
+                            // Not handled yet, but not an error: a reaction must not
+                            // make the whole tail fail.
+                            println!(
+                                "Message: type {}: not handled yet, room {:?}, sender {:?}, event id {:?}",
+                                anymessagelikeevent.event_type(),
+                                anymessagelikeevent.room_id(),
+                                anymessagelikeevent.sender(),
+                                anymessagelikeevent.event_id(),
+                            );
                         }
                     }
                 }
@@ -884,11 +888,7 @@ pub(crate) async fn listen_tail(
             utd_count
         );
     }
-    if err_count != 0 {
-        Err(Error::NotImplementedYet)
-    } else {
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Listen to some specified rooms once, then go on.

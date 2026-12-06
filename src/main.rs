@@ -265,9 +265,6 @@ pub enum Error {
     #[error("Missing CLI parameter")]
     MissingCliParameter,
 
-    #[error("Not Implemented Yet")]
-    NotImplementedYet,
-
     #[error("No Credentials Found")]
     NoCredentialsFound,
 
