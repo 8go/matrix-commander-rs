@@ -343,8 +343,9 @@ Options:
           input instantly. If you want to send the literal letter '_' then
           escape it and send '\_'. '_' can be used only once. And either '-' or
           '_' can be used. Use '--thread' to send the messages into a thread.
-          The event id of each sent message is printed, together with the id of
-          the room it was sent to
+          Use '--in-reply-to' to send them as a reply to a message. The event
+          id of each sent message is printed, together with the id of the room
+          it was sent to
 
       --markdown
           Specify the message format as Markdown. Details:: There are 3 message
@@ -390,13 +391,24 @@ Options:
           message the thread hangs on, e.g. the question that was asked. If the
           root has no thread yet, a new thread is started. Use it together with
           '--message' and exactly one '--room', because a thread lives in a
-          single room. It is not used for '--file'. Event ids are printed when
-          a message is sent, and by '--tail' and '--listen'. Add
-          '--listen-self' to the latter to see the ids of your own messages.
-          Event ids start with a '$' sign. Quote the id, or escape the '$' with
-          a backslash, because some shells use '$' for variables. Example:
-          --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
-          \$x7FgDqW0bZUsxyPngDcWQN
+          single room. It is not used for '--file'. To answer one message of
+          the thread, add '--in-reply-to'. Event ids are printed when a message
+          is sent, and by '--tail' and '--listen'. Add '--listen-self' to the
+          latter to see the ids of your own messages. Event ids start with a
+          '$' sign. Quote the id, or escape the '$' with a backslash, because
+          some shells use '$' for variables. Example: --thread
+          '$x7FgDqW0bZUsxyPngDcWQN' or --thread \$x7FgDqW0bZUsxyPngDcWQN
+
+      --in-reply-to <EVENT_ID>
+          Send the messages as a reply to a message. Details:: '--in-reply-to'
+          takes one argument, the event id of the message that is answered. The
+          reply shows that message as a quote, and its sender is mentioned, so
+          that they are notified. Use it together with '--message' and exactly
+          one '--room'. To answer a message inside a thread, add '--thread'
+          with the root of that thread, then the reply is sent into the thread.
+          Event ids are shown by '--tail' and '--listen'. Quote the id, or
+          escape the '$' with a backslash. Example: --in-reply-to
+          '$x7FgDqW0bZUsxyPngDcWQN'
 
   -f, --file [<FILE>...]
           Send one or multiple files (e.g. PDF, DOC, MP4). Details:: First

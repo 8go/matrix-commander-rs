@@ -1134,6 +1134,7 @@ pub struct Args {
     /// letter '_' then escape it and send '\_'. '_' can be
     /// used only once. And either '-' or '_' can be used.
     /// Use '--thread' to send the messages into a thread.
+    /// Use '--in-reply-to' to send them as a reply to a message.
     /// The event id of each sent message is printed, together
     /// with the id of the room it was sent to.
     #[arg(short, long, num_args(0..), )]
@@ -1214,7 +1215,8 @@ pub struct Args {
     /// the root has no thread yet, a new thread is started.
     /// Use it together with '--message' and exactly one
     /// '--room', because a thread lives in a single room. It
-    /// is not used for '--file'.
+    /// is not used for '--file'. To answer one message of
+    /// the thread, add '--in-reply-to'.
     /// Event ids are printed when a message is sent, and by
     /// '--tail' and '--listen'. Add '--listen-self' to the
     /// latter to see the ids of your own messages.
@@ -1224,6 +1226,22 @@ pub struct Args {
     /// Example: --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread \$x7FgDqW0bZUsxyPngDcWQN
     #[arg(long, value_name = "EVENT_ID")]
     thread: Option<String>,
+
+    /// Send the messages as a reply to a message.
+    /// Details::
+    /// '--in-reply-to' takes one argument, the event id of
+    /// the message that is answered. The reply shows that
+    /// message as a quote, and its sender is mentioned, so
+    /// that they are notified.
+    /// Use it together with '--message' and exactly one
+    /// '--room'. To answer a message inside a thread, add
+    /// '--thread' with the root of that thread, then the reply
+    /// is sent into the thread.
+    /// Event ids are shown by '--tail' and '--listen'. Quote
+    /// the id, or escape the '$' with a backslash.
+    /// Example: --in-reply-to '$x7FgDqW0bZUsxyPngDcWQN'
+    #[arg(long, value_name = "EVENT_ID")]
+    in_reply_to: Option<String>,
 
     /// Send one or multiple files (e.g. PDF, DOC, MP4).
     /// Details::
@@ -2045,6 +2063,7 @@ impl Args {
             html: false,
             room: Vec::new(),
             thread: None,
+            in_reply_to: None,
             file: Vec::new(),
             notice: false,
             emote: false,
@@ -2953,10 +2972,12 @@ fn trim_newline(s: &mut String) -> &mut String {
     s
 }
 
-/// '--thread' sends a message, so there must be a message to send.
-fn check_thread(ap: &Args) -> Result<(), Error> {
-    if ap.thread.is_some() && ap.message.is_empty() {
-        Err(Error::UnsupportedCliParameter("--thread needs --message"))
+/// '--thread' and '--in-reply-to' send a message, so there must be a message to send.
+fn check_reply_options(ap: &Args) -> Result<(), Error> {
+    if (ap.thread.is_some() || ap.in_reply_to.is_some()) && ap.message.is_empty() {
+        Err(Error::UnsupportedCliParameter(
+            "--thread and --in-reply-to need --message",
+        ))
     } else {
         Ok(())
     }
@@ -3019,6 +3040,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
                                 ap.emote,
                                 ap.html,
                                 ap.thread.as_deref(),
+                                ap.in_reply_to.as_deref(),
                                 ap.output,
                             )
                             .await
@@ -3069,6 +3091,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
         ap.emote,
         ap.html,
         ap.thread.as_deref(),
+        ap.in_reply_to.as_deref(),
         ap.output,
     )
     .await // returning
@@ -3596,6 +3619,7 @@ async fn main() -> Result<(), Error> {
     debug!("code flag is {:?}", ap.code);
     debug!("room option is {:?}", ap.room);
     debug!("thread option is {:?}", ap.thread);
+    debug!("in-reply-to option is {:?}", ap.in_reply_to);
     debug!("file option is {:?}", ap.file);
     debug!("notice flag is {:?}", ap.notice);
     debug!("emote flag is {:?}", ap.emote);
@@ -3682,7 +3706,7 @@ async fn main() -> Result<(), Error> {
         );
         ap.message.push("-".to_string());
     };
-    check_thread(&ap)?;
+    check_reply_options(&ap)?;
     debug!(
         "message {:?}, is_terminal() = {:?} (if it not the terminal than it is a pipe on stdin)",
         ap.message,
@@ -4462,6 +4486,7 @@ mod tests {
             false,
             false,
             None,
+            None,
             Output::Text,
         ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
@@ -4477,20 +4502,26 @@ mod tests {
     }
 
     #[test]
-    fn test_thread_needs_message() {
+    fn test_thread_and_in_reply_to_need_message() {
         let mut args = Args::default();
-        assert!(check_thread(&args).is_ok());
+        assert!(check_reply_options(&args).is_ok());
         args.thread = Some("$root".to_string());
         assert!(matches!(
-            check_thread(&args),
+            check_reply_options(&args),
+            Err(Error::UnsupportedCliParameter(_))
+        ));
+        args.thread = None;
+        args.in_reply_to = Some("$event".to_string());
+        assert!(matches!(
+            check_reply_options(&args),
             Err(Error::UnsupportedCliParameter(_))
         ));
         args.message = vec!["hello".to_string()];
-        assert!(check_thread(&args).is_ok());
+        assert!(check_reply_options(&args).is_ok());
     }
 
     #[test]
-    fn test_message_with_thread_needs_one_room_and_a_valid_event_id() {
+    fn test_message_with_thread_or_reply_needs_one_room_and_valid_event_ids() {
         let client = aw!(Client::builder()
             .homeserver_url("https://example.org")
             .build())
@@ -4498,48 +4529,50 @@ mod tests {
         let one_room = vec!["zz002".to_string()];
         let two_rooms = vec!["zz002".to_string(), "zz003".to_string()];
         let msgs = vec!["hello".to_string()];
-        // A thread lives in exactly one room.
-        let result = aw!(message(
-            &client,
-            &msgs,
-            &two_rooms,
-            false,
-            false,
-            false,
-            false,
-            false,
-            Some("$root"),
-            Output::Text
+        macro_rules! send {
+            ($rooms:expr, $thread:expr, $reply:expr) => {
+                aw!(message(
+                    &client,
+                    &msgs,
+                    $rooms,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    $thread,
+                    $reply,
+                    Output::Text
+                ))
+            };
+        }
+        // A thread, and the message that is answered, live in exactly one room.
+        assert!(matches!(
+            send!(&two_rooms, Some("$root"), None),
+            Err(Error::UnsupportedCliParameter(_))
         ));
-        assert!(matches!(result, Err(Error::UnsupportedCliParameter(_))));
+        assert!(matches!(
+            send!(&two_rooms, None, Some("$event")),
+            Err(Error::UnsupportedCliParameter(_))
+        ));
         // An event id starts with a '$'.
-        let result = aw!(message(
-            &client,
-            &msgs,
-            &one_room,
-            false,
-            false,
-            false,
-            false,
-            false,
-            Some("root"),
-            Output::Text
+        assert!(matches!(
+            send!(&one_room, Some("root"), None),
+            Err(Error::Custom(_))
         ));
-        assert!(matches!(result, Err(Error::Custom(_))));
-        // A valid id passes and the unknown room is what fails here.
-        let result = aw!(message(
-            &client,
-            &msgs,
-            &one_room,
-            false,
-            false,
-            false,
-            false,
-            false,
-            Some("$root"),
-            Output::Text
+        assert!(matches!(
+            send!(&one_room, None, Some("event")),
+            Err(Error::Custom(_))
         ));
-        assert!(matches!(result, Err(Error::InvalidRoom)));
+        // Valid ids pass and the unknown room is what fails here.
+        assert!(matches!(
+            send!(&one_room, Some("$root"), None),
+            Err(Error::InvalidRoom)
+        ));
+        assert!(matches!(
+            send!(&one_room, None, Some("$event")),
+            Err(Error::InvalidRoom)
+        ));
     }
 
     #[test]

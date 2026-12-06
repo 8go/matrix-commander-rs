@@ -36,6 +36,7 @@ use matrix_sdk::{
     cross_process_lock::CrossProcessLockConfig,
     media::{MediaFormat, MediaRequestParameters},
     room,
+    room::reply::{EnforceThread, Reply},
     room::{Room, RoomMember},
     ruma::{
         api::client::profile::{AvatarUrl, DisplayName},
@@ -51,6 +52,8 @@ use matrix_sdk::{
         events::room::member::RoomMemberEventContent,
         // events::room::message::SyncRoomMessageEvent,
         events::room::message::{
+            // SyncRoomMessageEvent,
+            AddMentions,
             EmoteMessageEventContent,
             // FileMessageEventContent,
             MessageType,
@@ -60,8 +63,8 @@ use matrix_sdk::{
             // OriginalSyncRoomEncryptedEvent,
             // RedactedSyncRoomMessageEvent,
             Relation,
+            ReplyWithinThread,
             RoomMessageEventContent,
-            // SyncRoomMessageEvent,
             TextMessageEventContent,
         },
         events::room::name::RoomNameEventContent,
@@ -2485,18 +2488,23 @@ fn thread_relation(root: &EventId) -> Thread {
     Thread::plain(root.to_owned(), root.to_owned())
 }
 
-/// Turn the root of a thread as given on the command line into an event id.
+/// Whether a message belongs to the thread with the given root.
+fn in_thread(content: &RoomMessageEventContent, root: &EventId) -> bool {
+    content.thread().map(|t| t.event_id.as_ref()) == Some(root)
+}
+
+/// Turn an event id as given on the command line into a real event id.
 /// As for the '!' of room ids, a '\' is accepted as an escape of the '$'
 /// that event ids start with.
-fn parse_thread_root(thread: &str) -> Result<OwnedEventId, Error> {
-    match EventId::parse(thread.replace("\\$", "$")) {
+fn parse_event_id(id: &str, option: &'static str) -> Result<OwnedEventId, Error> {
+    match EventId::parse(id.replace("\\$", "$")) {
         Ok(event_id) => Ok(event_id),
         Err(ref e) => {
             error!(
-                "Error: invalid event id {:?} for --thread. Error reported is {:?}.",
-                thread, e
+                "Error: invalid event id {:?} for {}. Error reported is {:?}.",
+                id, option, e
             );
-            Error::custom("Invalid event id for --thread")
+            Error::custom("Invalid event id given on the command line")
         }
     }
 }
@@ -2505,6 +2513,7 @@ fn parse_thread_root(thread: &str) -> Result<OwnedEventId, Error> {
 /// supporting various formats and types.
 /// With `thread` set, the messages are sent into the thread
 /// that hangs on that root event.
+/// With `in_reply_to` set, the messages are sent as a reply to that event.
 /// For each sent message its event id and room id are printed.
 pub(crate) async fn message(
     client: &Client,
@@ -2516,31 +2525,32 @@ pub(crate) async fn message(
     emote: bool,
     html: bool,
     thread: Option<&str>,
+    in_reply_to: Option<&str>,
     output: Output,
 ) -> Result<(), Error> {
     debug!(
-        "In message(): roomnames are {:?}, msgs are {:?}, thread is {:?}",
-        roomnames, msgs, thread
+        "In message(): roomnames are {:?}, msgs are {:?}, thread is {:?}, in_reply_to is {:?}",
+        roomnames, msgs, thread, in_reply_to
     );
     if roomnames.is_empty() {
         return Err(Error::InvalidRoom);
     }
-    // A thread lives in exactly one room.
-    let thread = match thread {
-        Some(root) => {
-            if roomnames.len() != 1 {
-                error!(
-                    "Error: --thread needs exactly one room, but {} rooms are given.",
-                    roomnames.len()
-                );
-                return Err(Error::UnsupportedCliParameter(
-                    "--thread needs exactly one --room",
-                ));
-            }
-            Some(parse_thread_root(root)?)
-        }
-        None => None,
-    };
+    // A thread lives in exactly one room, and so does the message that is answered.
+    if (thread.is_some() || in_reply_to.is_some()) && roomnames.len() != 1 {
+        error!(
+            "Error: --thread and --in-reply-to need exactly one room, but {} rooms are given.",
+            roomnames.len()
+        );
+        return Err(Error::UnsupportedCliParameter(
+            "--thread and --in-reply-to need exactly one --room",
+        ));
+    }
+    let thread = thread
+        .map(|root| parse_event_id(root, "--thread"))
+        .transpose()?;
+    let in_reply_to = in_reply_to
+        .map(|event| parse_event_id(event, "--in-reply-to"))
+        .transpose()?;
     let mut fmsgs: Vec<MessageType> = Vec::new(); // formatted msgs
     let mut fmt_msg: String;
     for msg in msgs.iter() {
@@ -2605,7 +2615,41 @@ pub(crate) async fn message(
         let room = client.get_room(&proom).ok_or(Error::InvalidRoom)?;
         for fmsg in fmsgs.iter() {
             let mut content = RoomMessageEventContent::new(fmsg.clone());
-            if let Some(root) = &thread {
+            if let Some(target) = &in_reply_to {
+                // The SDK fetches the message that is answered and mentions its
+                // sender. With --thread the reply goes into the thread of that
+                // message, without it goes into the main timeline.
+                let reply = Reply {
+                    event_id: target.clone(),
+                    enforce_thread: if thread.is_some() {
+                        EnforceThread::Threaded(ReplyWithinThread::Yes)
+                    } else {
+                        EnforceThread::Unthreaded
+                    },
+                    add_mentions: AddMentions::Yes,
+                };
+                content = match room.make_reply_event(content.into(), reply).await {
+                    Ok(content) => content,
+                    Err(ref e) => {
+                        error!(
+                            "Error: could not make a reply to {:?}. Error reported is {:?}.",
+                            target, e
+                        );
+                        err_count += 1;
+                        continue;
+                    }
+                };
+                if let Some(root) = &thread {
+                    // The message answered must be in the thread that was given.
+                    if !in_thread(&content, root) {
+                        error!(
+                            "Error: the event given for --in-reply-to is not in the thread given for --thread."
+                        );
+                        err_count += 1;
+                        continue;
+                    }
+                }
+            } else if let Some(root) = &thread {
                 content.relates_to = Some(Relation::Thread(thread_relation(root)));
             }
             match room.send(content).await {
@@ -3074,17 +3118,28 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_thread_root() {
+    fn test_in_thread() {
+        let mut content = RoomMessageEventContent::text_plain("hello");
+        let root = EventId::parse("$root").unwrap();
+        let other = EventId::parse("$other").unwrap();
+        assert!(!in_thread(&content, &root));
+        content.relates_to = Some(Relation::Thread(Thread::plain(root.clone(), root.clone())));
+        assert!(in_thread(&content, &root));
+        assert!(!in_thread(&content, &other));
+    }
+
+    #[test]
+    fn test_parse_event_id() {
         let id = "$x7FgDqW0bZUsxyPngDcWQN-_";
-        assert_eq!(parse_thread_root(id).unwrap().as_str(), id);
+        assert_eq!(parse_event_id(id, "--thread").unwrap().as_str(), id);
         // '\' may escape the '$', as it may escape the '!' of room ids.
         assert_eq!(
-            parse_thread_root(r"\$x7FgDqW0bZUsxyPngDcWQN-_")
+            parse_event_id(r"\$x7FgDqW0bZUsxyPngDcWQN-_", "--thread")
                 .unwrap()
                 .as_str(),
             id
         );
-        assert!(parse_thread_root("x7FgDqW0bZUsxyPngDcWQN-_").is_err());
-        assert!(parse_thread_root("").is_err());
+        assert!(parse_event_id("x7FgDqW0bZUsxyPngDcWQN-_", "--thread").is_err());
+        assert!(parse_event_id("", "--in-reply-to").is_err());
     }
 }

@@ -70,6 +70,8 @@ Options:
           Optionally specify one or multiple rooms.
       --thread <EVENT_ID>
           Send the messages into a thread.
+      --in-reply-to <EVENT_ID>
+          Send the messages as a reply to a message.
   -f, --file [<FILE>...]
           Send one or multiple files (e.g. PDF, DOC, MP4).
       --notice

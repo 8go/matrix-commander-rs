@@ -29,6 +29,7 @@ Options:
       --html
   -r, --room [<ROOM>...]
       --thread <EVENT_ID>
+      --in-reply-to <EVENT_ID>
   -f, --file [<FILE>...]
       --notice
       --emote
