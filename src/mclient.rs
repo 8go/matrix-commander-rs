@@ -1399,7 +1399,13 @@ pub(crate) async fn room_create(
                         invited: <std::string::String as AsRef<str>>::as_ref(&users2[i]),
                         direct: created_room.is_direct().await.unwrap_or(is_dm),
                         encrypted: format!("{:?}", created_room.encryption_state()),
-                        visibility: if created_room.is_public().unwrap() {
+                        // The join rules of a freshly created room may not be known
+                        // locally yet, then is_public() returns None. Fall back to the
+                        // visibility that was requested.
+                        visibility: if created_room
+                            .is_public()
+                            .unwrap_or(matches!(visibility, Visibility::Public))
+                        {
                             "Public"
                         } else {
                             "Private"
@@ -1918,17 +1924,20 @@ pub(crate) async fn room_kick(
     }
 }
 
-/// Utility function to print visibility of a single room
+/// Utility function to print visibility of a single room.
+/// If the join rules of the room are not known locally (yet),
+/// the visibility is printed as "unknown" or null.
 fn print_room_visibility(room_id: &OwnedRoomId, room: &Room, output: Output) {
+    let public = room.is_public();
     match output {
         Output::Text => {
             println!(
                 "Room:    {:?}    {:?}",
                 room_id,
-                if room.is_public().unwrap() {
-                    "public"
-                } else {
-                    "private"
+                match public {
+                    Some(true) => "public",
+                    Some(false) => "private",
+                    None => "unknown",
                 },
             )
         }
@@ -1937,7 +1946,10 @@ fn print_room_visibility(room_id: &OwnedRoomId, room: &Room, output: Output) {
             println!(
                 "{{\"room_id\": {:?}, \"public\": {}}}",
                 room_id,
-                room.is_public().unwrap()
+                match public {
+                    Some(p) => p.to_string(),
+                    None => "null".to_string(),
+                }
             );
         }
     }
