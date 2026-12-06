@@ -2505,6 +2505,7 @@ fn parse_thread_root(thread: &str) -> Result<OwnedEventId, Error> {
 /// supporting various formats and types.
 /// With `thread` set, the messages are sent into the thread
 /// that hangs on that root event.
+/// For each sent message its event id and room id are printed.
 pub(crate) async fn message(
     client: &Client,
     msgs: &[String],
@@ -2515,6 +2516,7 @@ pub(crate) async fn message(
     emote: bool,
     html: bool,
     thread: Option<&str>,
+    output: Output,
 ) -> Result<(), Error> {
     debug!(
         "In message(): roomnames are {:?}, msgs are {:?}, thread is {:?}",
@@ -2607,7 +2609,17 @@ pub(crate) async fn message(
                 content.relates_to = Some(Relation::Thread(thread_relation(root)));
             }
             match room.send(content).await {
-                Ok(response) => debug!("message send successful {:?}", response),
+                Ok(sent) => {
+                    debug!("message send successful {:?}", sent);
+                    print_json(
+                        &json::object!(
+                            event_id: sent.response.event_id.as_str(),
+                            room_id: proom.as_str(),
+                        ),
+                        output,
+                        false,
+                    );
+                }
                 Err(ref e) => {
                     error!("message send returned error {:?}", e);
                     err_count += 1;

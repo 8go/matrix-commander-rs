@@ -1137,6 +1137,8 @@ pub struct Args {
     /// letter '_' then escape it and send '\_'. '_' can be
     /// used only once. And either '-' or '_' can be used.
     /// Use '--thread' to send the messages into a thread.
+    /// The event id of each sent message is printed, together
+    /// with the id of the room it was sent to.
     #[arg(short, long, num_args(0..), )]
     message: Vec<String>,
 
@@ -1216,8 +1218,9 @@ pub struct Args {
     /// Use it together with '--message' and exactly one
     /// '--room', because a thread lives in a single room. It
     /// is not used for '--file'.
-    /// Event ids are printed by '--tail' and '--listen'. Add
-    /// '--listen-self' to see the ids of your own messages.
+    /// Event ids are printed when a message is sent, and by
+    /// '--tail' and '--listen'. Add '--listen-self' to the
+    /// latter to see the ids of your own messages.
     /// Event ids start with a '$' sign. Quote the id, or
     /// escape the '$' with a backslash, because some shells
     /// use '$' for variables.
@@ -3017,6 +3020,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
                                 ap.emote,
                                 ap.html,
                                 ap.thread.as_deref(),
+                                ap.output,
                             )
                             .await
                             {
@@ -3066,6 +3070,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
         ap.emote,
         ap.html,
         ap.thread.as_deref(),
+        ap.output,
     )
     .await // returning
 }
@@ -4458,6 +4463,7 @@ mod tests {
             false,
             false,
             None,
+            Output::Text,
         ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
         let result = aw!(file(
@@ -4503,7 +4509,8 @@ mod tests {
             false,
             false,
             false,
-            Some("$root")
+            Some("$root"),
+            Output::Text
         ));
         assert!(matches!(result, Err(Error::UnsupportedCliParameter(_))));
         // An event id starts with a '$'.
@@ -4516,7 +4523,8 @@ mod tests {
             false,
             false,
             false,
-            Some("root")
+            Some("root"),
+            Output::Text
         ));
         assert!(matches!(result, Err(Error::Custom(_))));
         // A valid id passes and the unknown room is what fails here.
@@ -4529,7 +4537,8 @@ mod tests {
             false,
             false,
             false,
-            Some("$root")
+            Some("$root"),
+            Output::Text
         ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
     }

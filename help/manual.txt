@@ -342,7 +342,9 @@ Options:
           matrix- commander, and matrix-commander stays active, sending all
           input instantly. If you want to send the literal letter '_' then
           escape it and send '\_'. '_' can be used only once. And either '-' or
-          '_' can be used. Use '--thread' to send the messages into a thread
+          '_' can be used. Use '--thread' to send the messages into a thread.
+          The event id of each sent message is printed, together with the id of
+          the room it was sent to
 
       --markdown
           Specify the message format as Markdown. Details:: There are 3 message
@@ -388,11 +390,12 @@ Options:
           message the thread hangs on, e.g. the question that was asked. If the
           root has no thread yet, a new thread is started. Use it together with
           '--message' and exactly one '--room', because a thread lives in a
-          single room. It is not used for '--file'. Event ids are printed by
-          '--tail' and '--listen'. Add '--listen-self' to see the ids of your
-          own messages. Event ids start with a '$' sign. Quote the id, or
-          escape the '$' with a backslash, because some shells use '$' for
-          variables. Example: --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
+          single room. It is not used for '--file'. Event ids are printed when
+          a message is sent, and by '--tail' and '--listen'. Add
+          '--listen-self' to the latter to see the ids of your own messages.
+          Event ids start with a '$' sign. Quote the id, or escape the '$' with
+          a backslash, because some shells use '$' for variables. Example:
+          --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
           \$x7FgDqW0bZUsxyPngDcWQN
 
   -f, --file [<FILE>...]
