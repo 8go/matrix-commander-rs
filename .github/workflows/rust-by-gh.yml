@@ -41,8 +41,8 @@ jobs:
           # The runner's compiler may otherwise target a newer x86-64 level, and the
           # binary then dies with SIGILL on CPUs without AVX2/BMI (see #293).
           # The target-specific names leave the cross builds untouched.
-          CFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64 -mtune=generic"
-          CXXFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64 -mtune=generic"
+          CFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64"
+          CXXFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64"
       run: |
           echo "Rust says: "
           rustc -vV
