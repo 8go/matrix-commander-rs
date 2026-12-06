@@ -4073,10 +4073,6 @@ async fn main() -> Result<(), Error> {
             };
 
             if !ap.room_leave.is_empty() {
-                error!(
-                    "There is a bug in the matrix-sdk library and hence this is not working \
-                properly at the moment. It will start working once matrix-sdk v0.7 is released."
-                );
                 match crate::cli_room_leave(&client, &ap).await {
                     Ok(ref _n) => debug!("crate::room_leave successful"),
                     Err(e) => {
@@ -4088,10 +4084,6 @@ async fn main() -> Result<(), Error> {
             };
 
             if !ap.room_forget.is_empty() {
-                error!(
-                    "There is a bug in the matrix-sdk library and hence this is not working \
-                properly at the moment. It might start working once matrix-sdk v0.7 is released."
-                );
                 match crate::cli_room_forget(&client, &ap).await {
                     Ok(ref _n) => debug!("crate::room_forget successful"),
                     Err(e) => {
