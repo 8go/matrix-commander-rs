@@ -26,7 +26,7 @@ use tracing::{debug, error, info, warn};
 
 use matrix_sdk::{
     config::SyncSettings,
-    deserialized_responses::TimelineEventKind,
+    deserialized_responses::{TimelineEvent, TimelineEventKind},
     event_handler::Ctx,
     // SessionMeta,
     room::MessagesOptions,
@@ -653,6 +653,152 @@ fn print_type_of<T>(_: &T) {
     println!("{}", std::any::type_name::<T>())
 }
 
+/// Print one event of a room's timeline, as '--tail' reads it.
+/// Returns false if the event could not be decrypted. It is reported then.
+fn print_timeline_event(
+    anytimelineevent: &TimelineEvent,
+    roomid: &RoomId,
+    ctx: &Ctx<EvHandlerContext>,
+) -> bool {
+    let rawevent = match &anytimelineevent.kind {
+        TimelineEventKind::Decrypted(decrypted) => &decrypted.event,
+        TimelineEventKind::PlainText { event } => {
+            // cast_ref_unchecked is needed to convert from AnySyncTimelineEvent to AnyTimelineEvent.
+            // AnyTimelineEvent differs from AnySyncTimelineEvent in that the event has an additional room_id field.
+            // However all room messages are required to have a room_id field as specified in the
+            // [client-server-api spec](https://spec.matrix.org/latest/client-server-api/#room-event-format).
+            // Therefore, it is fine to cast from AnySyncTimelineEvent to AnyTimelineEvent **here** since the
+            // rawevent will always deserialize correctly.
+            event.cast_ref_unchecked::<AnyTimelineEvent>()
+        }
+        _ => {
+            // The event could not be decrypted (unable-to-decrypt, UTD) or it
+            // is a plaintext event. Previously this branch did `panic!()`,
+            // so a single UTD event in the tail window crashed the whole
+            // program. Instead, emit a notice and carry on with the next
+            // event. To read encrypted history, the device must be verified
+            // and the room keys present; '--restore-backup' can fetch keys
+            // from the server-side key backup.
+            let utdraw = anytimelineevent.raw();
+            let event_id = anytimelineevent
+                .event_id()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            let sender = utdraw
+                .deserialize()
+                .ok()
+                .map(|e| e.sender().to_string())
+                .unwrap_or_default();
+            if !ctx.output.is_text() {
+                println!("{}", utdraw.json());
+            } else {
+                println!(
+                    "Message: type Encrypted: room {:?}, sender {:?}, event_id {:?}, message could not be decrypted",
+                    roomid, sender, event_id,
+                );
+            }
+            return false;
+        }
+    };
+
+    match rawevent.deserialize().unwrap() {
+        AnyTimelineEvent::MessageLike(anymessagelikeevent) => {
+            debug!("value: {:?}", anymessagelikeevent);
+            match anymessagelikeevent {
+                AnyMessageLikeEvent::RoomMessage(messagelikeevent) => {
+                    debug!("value: {:?}", messagelikeevent);
+                    let room_id = OwnedRoomId::from(messagelikeevent.room_id());
+                    match messagelikeevent {
+                        MessageLikeEvent::Original(originalmessagelikeevent) => {
+                            let originalsyncmessagelikeevent =
+                                OriginalSyncMessageLikeEvent::from(originalmessagelikeevent);
+                            handle_originalsyncmessagelikeevent(
+                                &originalsyncmessagelikeevent,
+                                &room_id,
+                                ctx,
+                            );
+                        }
+                        MessageLikeEvent::Redacted(redactedmessagelikeevent) => {
+                            let RedactedMessageLikeEvent {
+                                event_id, sender, ..
+                            } = redactedmessagelikeevent;
+                            if ctx.whoami != sender || ctx.listen_self {
+                                println!(
+                                    "Redacted message: room {:?}, sender {:?}, event id {:?}",
+                                    room_id, sender, event_id
+                                );
+                            } else {
+                                debug!("Skipping message from itself because --listen-self is not set.");
+                            }
+                        }
+                    }
+                }
+                AnyMessageLikeEvent::RoomEncrypted(messagelikeevent) => {
+                    warn!(
+                        "Event of type RoomEncrypted received: {:?}",
+                        messagelikeevent
+                    );
+                    if ctx.whoami != messagelikeevent.sender() || ctx.listen_self {
+                        // messagelikeevent is something like
+                        // RoomEncrypted: Original(OriginalMessageLikeEvent { content: RoomEncryptedEventContent { scheme: MegolmV1AesSha2(MegolmV1AesSha2Content { ciphertext: "xxx", sender_key: "yyy", device_id: "DDD", session_id: "sss" }), relates_to: Some(_Custom) }, event_id: "$eee", sender: "@sss:some.homeserver.org", origin_server_ts: MilliSecondsSinceUnixEpoch(123), room_id: "!roomid:some.homeserver.org",
+                        //      unsigned: MessageLikeUnsigned { age: Some(123), transaction_id: None, relations: None } })
+                        // Cannot be decrypted with jroom.decrypt_event(&anytimelineevent.event).await?;
+                        // because decrypt_event() only decrypts events from sync() and not from messages()
+                        match messagelikeevent {
+                            MessageLikeEvent::Original(originalmessagelikeevent) => {
+                                debug!(
+                                    "New message: {:?} from sender {:?}, room {:?}, event_id {:?}",
+                                    originalmessagelikeevent.content,
+                                    originalmessagelikeevent.sender,
+                                    originalmessagelikeevent.room_id,
+                                    originalmessagelikeevent.event_id,
+                                );
+                                // The compiler knows that it is RoomMessageEventContent, because it comes from room::messages()
+                                // print_type_of(&originalmessagelikeevent.content); // ruma_common::events::room::message::RoomEncryptedEventContent
+                                println!(
+                                    "Message: type Encrypted: body {:?}, room {:?}, sender {:?}, event_id {:?}, message could not be decrypted",
+                                    originalmessagelikeevent.content, originalmessagelikeevent.room_id, originalmessagelikeevent.sender, originalmessagelikeevent.event_id,
+                                );
+                            }
+                            MessageLikeEvent::Redacted(redactedmessagelikeevent) => {
+                                let RedactedMessageLikeEvent {
+                                    event_id,
+                                    sender,
+                                    room_id,
+                                    ..
+                                } = redactedmessagelikeevent;
+                                println!(
+                                    "Redacted message: room {:?}, sender {:?}, event id {:?}",
+                                    room_id, sender, event_id
+                                );
+                            }
+                        }
+                    } else {
+                        debug!("Skipping message from itself because --listen-self is not set.");
+                    }
+                }
+                AnyMessageLikeEvent::RoomRedaction(messagelikeevent) => {
+                    handle_roomredactionevent(&messagelikeevent, ctx);
+                }
+                // and many more
+                _ => {
+                    // Not handled yet, but not an error: a reaction must not
+                    // make the whole tail fail.
+                    println!(
+                        "Message: type {}: not handled yet, room {:?}, sender {:?}, event id {:?}",
+                        anymessagelikeevent.event_type(),
+                        anymessagelikeevent.room_id(),
+                        anymessagelikeevent.sender(),
+                        anymessagelikeevent.event_id(),
+                    );
+                }
+            }
+        }
+        _ => debug!("State event, not interested in that."),
+    }
+    true
+}
+
 /// Get last N messages from some specified rooms once, then go on.
 /// Listens to the room(s) specified in the argument, prints the last N messages.
 /// The read messages can be already read ones or new unread ones.
@@ -740,145 +886,9 @@ pub(crate) async fn listen_tail(
             let anytimelineevent = &chunk[chunk.len() - 1 - index]; // reverse ordering, getting older msg first
                                                                     // Todo : dump the JSON serialized string via Json API
 
-            let rawevent = match &anytimelineevent.kind {
-                TimelineEventKind::Decrypted(decrypted) => &decrypted.event,
-                TimelineEventKind::PlainText { event } => {
-                    // cast_ref_unchecked is needed to convert from AnySyncTimelineEvent to AnyTimelineEvent.
-                    // AnyTimelineEvent differs from AnySyncTimelineEvent in that the event has an additional room_id field.
-                    // However all room messages are required to have a room_id field as specified in the
-                    // [client-server-api spec](https://spec.matrix.org/latest/client-server-api/#room-event-format).
-                    // Therefore, it is fine to cast from AnySyncTimelineEvent to AnyTimelineEvent **here** since the
-                    // rawevent will always deserialize correctly.
-                    event.cast_ref_unchecked::<AnyTimelineEvent>()
-                }
-                _ => {
-                    // The event could not be decrypted (unable-to-decrypt, UTD) or it
-                    // is a plaintext event. Previously this branch did `panic!()`,
-                    // so a single UTD event in the tail window crashed the whole
-                    // program. Instead, emit a notice and carry on with the next
-                    // event. To read encrypted history, the device must be verified
-                    // and the room keys present; '--restore-backup' can fetch keys
-                    // from the server-side key backup.
-                    let utdraw = anytimelineevent.raw();
-                    let event_id = anytimelineevent
-                        .event_id()
-                        .map(|e| e.to_string())
-                        .unwrap_or_default();
-                    let sender = utdraw
-                        .deserialize()
-                        .ok()
-                        .map(|e| e.sender().to_string())
-                        .unwrap_or_default();
-                    if !output.is_text() {
-                        println!("{}", utdraw.json());
-                    } else {
-                        println!(
-                            "Message: type Encrypted: room {:?}, sender {:?}, event_id {:?}, message could not be decrypted",
-                            roomid, sender, event_id,
-                        );
-                    }
-                    // Count UTD events, so that they can be reported at the end.
-                    utd_count += 1;
-                    continue;
-                }
-            };
-
-            match rawevent.deserialize().unwrap() {
-                AnyTimelineEvent::MessageLike(anymessagelikeevent) => {
-                    debug!("value: {:?}", anymessagelikeevent);
-                    match anymessagelikeevent {
-                        AnyMessageLikeEvent::RoomMessage(messagelikeevent) => {
-                            debug!("value: {:?}", messagelikeevent);
-                            let room_id = OwnedRoomId::from(messagelikeevent.room_id());
-                            match messagelikeevent {
-                                MessageLikeEvent::Original(originalmessagelikeevent) => {
-                                    let originalsyncmessagelikeevent =
-                                        OriginalSyncMessageLikeEvent::from(
-                                            originalmessagelikeevent,
-                                        );
-                                    handle_originalsyncmessagelikeevent(
-                                        &originalsyncmessagelikeevent,
-                                        &room_id,
-                                        &ctx,
-                                    );
-                                }
-                                MessageLikeEvent::Redacted(redactedmessagelikeevent) => {
-                                    let RedactedMessageLikeEvent {
-                                        event_id, sender, ..
-                                    } = redactedmessagelikeevent;
-                                    if whoami != sender || listen_self {
-                                        println!(
-                                            "Redacted message: room {:?}, sender {:?}, event id {:?}",
-                                            room_id, sender, event_id
-                                        );
-                                    } else {
-                                        debug!("Skipping message from itself because --listen-self is not set.");
-                                    }
-                                }
-                            }
-                        }
-                        AnyMessageLikeEvent::RoomEncrypted(messagelikeevent) => {
-                            warn!(
-                                "Event of type RoomEncrypted received: {:?}",
-                                messagelikeevent
-                            );
-                            if whoami != messagelikeevent.sender() || listen_self {
-                                // messagelikeevent is something like
-                                // RoomEncrypted: Original(OriginalMessageLikeEvent { content: RoomEncryptedEventContent { scheme: MegolmV1AesSha2(MegolmV1AesSha2Content { ciphertext: "xxx", sender_key: "yyy", device_id: "DDD", session_id: "sss" }), relates_to: Some(_Custom) }, event_id: "$eee", sender: "@sss:some.homeserver.org", origin_server_ts: MilliSecondsSinceUnixEpoch(123), room_id: "!roomid:some.homeserver.org",
-                                //      unsigned: MessageLikeUnsigned { age: Some(123), transaction_id: None, relations: None } })
-                                // Cannot be decrypted with jroom.decrypt_event(&anytimelineevent.event).await?;
-                                // because decrypt_event() only decrypts events from sync() and not from messages()
-                                match messagelikeevent {
-                                    MessageLikeEvent::Original(originalmessagelikeevent) => {
-                                        debug!(
-                                            "New message: {:?} from sender {:?}, room {:?}, event_id {:?}",
-                                            originalmessagelikeevent.content,
-                                            originalmessagelikeevent.sender,
-                                            originalmessagelikeevent.room_id,
-                                            originalmessagelikeevent.event_id,
-                                        );
-                                        // The compiler knows that it is RoomMessageEventContent, because it comes from room::messages()
-                                        // print_type_of(&originalmessagelikeevent.content); // ruma_common::events::room::message::RoomEncryptedEventContent
-                                        println!(
-                                            "Message: type Encrypted: body {:?}, room {:?}, sender {:?}, event_id {:?}, message could not be decrypted",
-                                            originalmessagelikeevent.content, originalmessagelikeevent.room_id, originalmessagelikeevent.sender, originalmessagelikeevent.event_id,
-                                        );
-                                    }
-                                    MessageLikeEvent::Redacted(redactedmessagelikeevent) => {
-                                        let RedactedMessageLikeEvent {
-                                            event_id,
-                                            sender,
-                                            room_id,
-                                            ..
-                                        } = redactedmessagelikeevent;
-                                        println!(
-                                            "Redacted message: room {:?}, sender {:?}, event id {:?}",
-                                            room_id, sender, event_id
-                                        );
-                                    }
-                                }
-                            } else {
-                                debug!("Skipping message from itself because --listen-self is not set.");
-                            }
-                        }
-                        AnyMessageLikeEvent::RoomRedaction(messagelikeevent) => {
-                            handle_roomredactionevent(&messagelikeevent, &ctx);
-                        }
-                        // and many more
-                        _ => {
-                            // Not handled yet, but not an error: a reaction must not
-                            // make the whole tail fail.
-                            println!(
-                                "Message: type {}: not handled yet, room {:?}, sender {:?}, event id {:?}",
-                                anymessagelikeevent.event_type(),
-                                anymessagelikeevent.room_id(),
-                                anymessagelikeevent.sender(),
-                                anymessagelikeevent.event_id(),
-                            );
-                        }
-                    }
-                }
-                _ => debug!("State event, not interested in that."),
+            if !print_timeline_event(anytimelineevent, roomid, &ctx) {
+                // Count UTD events, so that they can be reported at the end.
+                utd_count += 1;
             }
         }
     }
