@@ -342,7 +342,7 @@ Options:
           matrix- commander, and matrix-commander stays active, sending all
           input instantly. If you want to send the literal letter '_' then
           escape it and send '\_'. '_' can be used only once. And either '-' or
-          '_' can be used
+          '_' can be used. Use '--thread' to send the messages into a thread
 
       --markdown
           Specify the message format as Markdown. Details:: There are 3 message
@@ -381,6 +381,19 @@ Options:
           options and similar. Most actions also support room aliases or local
           canonical short aliases instead of room ids. Using a room id is
           always faster than using a room alias
+
+      --thread <EVENT_ID>
+          Send the messages into a thread. Details:: '--thread' takes one
+          argument, the event id of the root of the thread. The root is the
+          message the thread hangs on, e.g. the question that was asked. If the
+          root has no thread yet, a new thread is started. Use it together with
+          '--message' and exactly one '--room', because a thread lives in a
+          single room. It is not used for '--file'. Event ids are printed by
+          '--tail' and '--listen'. Add '--listen-self' to see the ids of your
+          own messages. Event ids start with a '$' sign. Quote the id, or
+          escape the '$' with a backslash, because some shells use '$' for
+          variables. Example: --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread
+          \$x7FgDqW0bZUsxyPngDcWQN
 
   -f, --file [<FILE>...]
           Send one or multiple files (e.g. PDF, DOC, MP4). Details:: First

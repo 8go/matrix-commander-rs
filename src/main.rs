@@ -1136,6 +1136,7 @@ pub struct Args {
     /// all input instantly. If you want to send the literal
     /// letter '_' then escape it and send '\_'. '_' can be
     /// used only once. And either '-' or '_' can be used.
+    /// Use '--thread' to send the messages into a thread.
     #[arg(short, long, num_args(0..), )]
     message: Vec<String>,
 
@@ -1205,6 +1206,24 @@ pub struct Args {
     /// always faster than using a room alias.
     #[arg(short, long, num_args(0..), )]
     room: Vec<String>,
+
+    /// Send the messages into a thread.
+    /// Details::
+    /// '--thread' takes one argument, the event id of
+    /// the root of the thread. The root is the message the
+    /// thread hangs on, e.g. the question that was asked. If
+    /// the root has no thread yet, a new thread is started.
+    /// Use it together with '--message' and exactly one
+    /// '--room', because a thread lives in a single room. It
+    /// is not used for '--file'.
+    /// Event ids are printed by '--tail' and '--listen'. Add
+    /// '--listen-self' to see the ids of your own messages.
+    /// Event ids start with a '$' sign. Quote the id, or
+    /// escape the '$' with a backslash, because some shells
+    /// use '$' for variables.
+    /// Example: --thread '$x7FgDqW0bZUsxyPngDcWQN' or --thread \$x7FgDqW0bZUsxyPngDcWQN
+    #[arg(long, value_name = "EVENT_ID")]
+    thread: Option<String>,
 
     /// Send one or multiple files (e.g. PDF, DOC, MP4).
     /// Details::
@@ -2023,6 +2042,7 @@ impl Args {
             code: false,
             html: false,
             room: Vec::new(),
+            thread: None,
             file: Vec::new(),
             notice: false,
             emote: false,
@@ -2931,6 +2951,15 @@ fn trim_newline(s: &mut String) -> &mut String {
     s
 }
 
+/// '--thread' sends a message, so there must be a message to send.
+fn check_thread(ap: &Args) -> Result<(), Error> {
+    if ap.thread.is_some() && ap.message.is_empty() {
+        Err(Error::UnsupportedCliParameter("--thread needs --message"))
+    } else {
+        Ok(())
+    }
+}
+
 /// Handle the --message CLI argument
 pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Message chosen.");
@@ -2987,6 +3016,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
                                 ap.notice,
                                 ap.emote,
                                 ap.html,
+                                ap.thread.as_deref(),
                             )
                             .await
                             {
@@ -3035,6 +3065,7 @@ pub(crate) async fn cli_message(client: &Client, ap: &Args) -> Result<(), Error>
         ap.notice,
         ap.emote,
         ap.html,
+        ap.thread.as_deref(),
     )
     .await // returning
 }
@@ -3560,6 +3591,7 @@ async fn main() -> Result<(), Error> {
     debug!("markdown flag is {:?}", ap.markdown);
     debug!("code flag is {:?}", ap.code);
     debug!("room option is {:?}", ap.room);
+    debug!("thread option is {:?}", ap.thread);
     debug!("file option is {:?}", ap.file);
     debug!("notice flag is {:?}", ap.notice);
     debug!("emote flag is {:?}", ap.emote);
@@ -3646,6 +3678,7 @@ async fn main() -> Result<(), Error> {
         );
         ap.message.push("-".to_string());
     };
+    check_thread(&ap)?;
     debug!(
         "message {:?}, is_terminal() = {:?} (if it not the terminal than it is a pipe on stdin)",
         ap.message,
@@ -4424,6 +4457,7 @@ mod tests {
             false,
             false,
             false,
+            None,
         ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
         let result = aw!(file(
@@ -4433,6 +4467,69 @@ mod tests {
             None,
             None,
             &PathBuf::from("file"),
+        ));
+        assert!(matches!(result, Err(Error::InvalidRoom)));
+    }
+
+    #[test]
+    fn test_thread_needs_message() {
+        let mut args = Args::default();
+        assert!(check_thread(&args).is_ok());
+        args.thread = Some("$root".to_string());
+        assert!(matches!(
+            check_thread(&args),
+            Err(Error::UnsupportedCliParameter(_))
+        ));
+        args.message = vec!["hello".to_string()];
+        assert!(check_thread(&args).is_ok());
+    }
+
+    #[test]
+    fn test_message_with_thread_needs_one_room_and_a_valid_event_id() {
+        let client = aw!(Client::builder()
+            .homeserver_url("https://example.org")
+            .build())
+        .unwrap();
+        let one_room = vec!["zz002".to_string()];
+        let two_rooms = vec!["zz002".to_string(), "zz003".to_string()];
+        let msgs = vec!["hello".to_string()];
+        // A thread lives in exactly one room.
+        let result = aw!(message(
+            &client,
+            &msgs,
+            &two_rooms,
+            false,
+            false,
+            false,
+            false,
+            false,
+            Some("$root")
+        ));
+        assert!(matches!(result, Err(Error::UnsupportedCliParameter(_))));
+        // An event id starts with a '$'.
+        let result = aw!(message(
+            &client,
+            &msgs,
+            &one_room,
+            false,
+            false,
+            false,
+            false,
+            false,
+            Some("root")
+        ));
+        assert!(matches!(result, Err(Error::Custom(_))));
+        // A valid id passes and the unknown room is what fails here.
+        let result = aw!(message(
+            &client,
+            &msgs,
+            &one_room,
+            false,
+            false,
+            false,
+            false,
+            false,
+            Some("$root")
         ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
     }
