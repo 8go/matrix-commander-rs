@@ -1213,8 +1213,10 @@ pub struct Args {
     /// thread hangs on, e.g. the question that was asked. If
     /// the root has no thread yet, a new thread is started.
     /// Use it together with '--message' and exactly one
-    /// '--room', because a thread lives in a single room. It
-    /// is not used for '--file'.
+    /// '--room', because a thread lives in a single room.
+    /// If you send a file with '--file', the file goes into
+    /// the main timeline of the room. It does not go into the
+    /// thread.
     /// Event ids are printed when a message is sent, and by
     /// '--tail' and '--listen'. Add '--listen-self' to the
     /// latter to see the ids of your own messages.
