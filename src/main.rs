@@ -1212,9 +1212,10 @@ pub struct Args {
     /// the root of the thread. The root is the message the
     /// thread hangs on, e.g. the question that was asked. If
     /// the root has no thread yet, a new thread is started.
-    /// Use it together with '--message' or with '--tail', and
-    /// exactly one '--room', because a thread lives in a
-    /// single room. It is not used for '--file'.
+    /// Use it with '--message', '--tail' or '--listen'.
+    /// For sending, and for '--tail', give exactly one
+    /// '--room', because a thread lives in a single room. It
+    /// is not used for '--file'.
     /// Event ids are printed when a message is sent, and by
     /// '--tail' and '--listen'. Add '--listen-self' to the
     /// latter to see the ids of your own messages.
@@ -1320,6 +1321,8 @@ pub struct Args {
     /// and 'all' listen only to the room specified in the
     /// credentials file or the --room options. Messages that
     /// are part of a thread name the root of their thread.
+    /// With '--thread <EVENT_ID>' only the messages of that
+    /// thread are printed.
     #[arg(short, long, value_enum,
         value_name = "LISTEN_TYPE",
         default_value_t = Listen::default(), ignore_case = true, )]
@@ -2956,12 +2959,11 @@ fn trim_newline(s: &mut String) -> &mut String {
     s
 }
 
-/// '--thread' sends a message or reads a thread,
-/// so there must be a message to send or a tail to read.
+/// '--thread' is used with a message, a tail or listening.
 fn check_thread(ap: &Args) -> Result<(), Error> {
-    if ap.thread.is_some() && ap.message.is_empty() && ap.tail == 0 && !ap.listen.is_tail() {
+    if ap.thread.is_some() && ap.message.is_empty() && ap.tail == 0 && ap.listen.is_never() {
         Err(Error::UnsupportedCliParameter(
-            "--thread needs --message or --tail",
+            "--thread needs --message, --tail or --listen",
         ))
     } else {
         Ok(())
@@ -3138,26 +3140,47 @@ pub(crate) async fn cli_media_mxc_to_http(ap: &Args) -> Result<(), Error> {
     .await // returning
 }
 
+/// The thread given with --thread, as an event id.
+fn get_thread(ap: &Args) -> Result<Option<matrix_sdk::ruma::OwnedEventId>, Error> {
+    ap.thread
+        .as_deref()
+        .map(|thread| parse_event_id(thread, "--thread"))
+        .transpose()
+}
+
 /// Handle the --listen once CLI argument
 pub(crate) async fn cli_listen_once(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Listen Once chosen.");
-    listen_once(client, ap.listen_self, crate::whoami(ap), ap.output).await // returning
+    let thread = get_thread(ap)?;
+    listen_once(
+        client,
+        ap.listen_self,
+        crate::whoami(ap),
+        ap.output,
+        thread.as_deref(),
+    )
+    .await // returning
 }
 
 /// Handle the --listen forever CLI argument
 pub(crate) async fn cli_listen_forever(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Listen Forever chosen.");
-    listen_forever(client, ap.listen_self, crate::whoami(ap), ap.output).await
+    let thread = get_thread(ap)?;
+    listen_forever(
+        client,
+        ap.listen_self,
+        crate::whoami(ap),
+        ap.output,
+        thread.as_deref(),
+    )
+    .await
     // returning
 }
 
 /// Handle the --listen tail CLI argument
 pub(crate) async fn cli_listen_tail(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Listen Tail chosen.");
-    let thread = match ap.thread.as_deref() {
-        Some(thread) => Some(parse_event_id(thread, "--thread")?),
-        None => None,
-    };
+    let thread = get_thread(ap)?;
     listen_tail(
         client,
         &ap.room,
@@ -3173,12 +3196,14 @@ pub(crate) async fn cli_listen_tail(client: &Client, ap: &Args) -> Result<(), Er
 /// Handle the --listen all CLI argument
 pub(crate) async fn cli_listen_all(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Listen All chosen.");
+    let thread = get_thread(ap)?;
     listen_all(
         client,
         &ap.room,
         ap.listen_self,
         crate::whoami(ap),
         ap.output,
+        thread.as_deref(),
     )
     .await // returning
 }
@@ -4488,7 +4513,7 @@ mod tests {
     }
 
     #[test]
-    fn test_thread_needs_message_or_tail() {
+    fn test_thread_needs_message_tail_or_listen() {
         let mut args = Args::default();
         assert!(check_thread(&args).is_ok());
         args.thread = Some("$root".to_string());
@@ -4499,6 +4524,9 @@ mod tests {
         args.tail = 5;
         assert!(check_thread(&args).is_ok());
         args.tail = 0;
+        args.listen = Listen::Once;
+        assert!(check_thread(&args).is_ok());
+        args.listen = Listen::Never;
         args.message = vec!["hello".to_string()];
         assert!(check_thread(&args).is_ok());
     }
@@ -4586,7 +4614,14 @@ mod tests {
         .unwrap();
         let rooms = vec!["test".to_string()];
         let whoami = OwnedUserId::try_from("@alice:example.org").unwrap();
-        let result = aw!(listen_all(&client, &rooms, false, whoami, Output::Text));
+        let result = aw!(listen_all(
+            &client,
+            &rooms,
+            false,
+            whoami,
+            Output::Text,
+            None
+        ));
         assert!(matches!(result, Err(Error::InvalidRoom)));
     }
 

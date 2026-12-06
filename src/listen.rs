@@ -63,7 +63,7 @@ use matrix_sdk::{
             AnyMessageLikeEvent, AnyTimelineEvent, MessageLikeEvent, OriginalSyncMessageLikeEvent,
             RedactedMessageLikeEvent, SyncMessageLikeEvent,
         },
-        EventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
+        EventId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
     },
     Client,
 };
@@ -117,6 +117,11 @@ fn thread_note(content: &RoomMessageEventContent) -> String {
         Some(thread) => format!(", thread root {:?}", thread.event_id),
         None => String::new(),
     }
+}
+
+/// Whether a message belongs to the thread with the given root.
+fn in_thread(content: &RoomMessageEventContent, root: &EventId) -> bool {
+    content.thread().map(|t| t.event_id.as_ref()) == Some(root)
 }
 
 /// Lower-level utility function to handle originalsyncmessagelikeevent
@@ -449,6 +454,13 @@ async fn handle_syncroommessageevent(
     }
     match ev {
         SyncMessageLikeEvent::Original(originalmessagelikeevent) => {
+            // With --thread only the messages of that thread are printed.
+            if let Some(root) = &context.thread {
+                if !in_thread(&originalmessagelikeevent.content, root) {
+                    debug!("Skipping a message of another thread because --thread is set.");
+                    return;
+                }
+            }
             if !context.output.is_text() {
                 // Serialize it to a JSON string.
                 let j = match serde_json::to_string(&originalmessagelikeevent.content) {
@@ -496,6 +508,7 @@ struct EvHandlerContext {
     whoami: OwnedUserId,
     listen_self: bool,
     output: Output,
+    thread: Option<OwnedEventId>,
 }
 
 /// Listen to all rooms once. Then continue.
@@ -504,6 +517,7 @@ pub(crate) async fn listen_once(
     listen_self: bool, // listen to my own messages?
     whoami: OwnedUserId,
     output: Output,
+    thread: Option<&EventId>,
 ) -> Result<(), Error> {
     info!(
         "mclient::listen_once(): listen_self {}, room {}",
@@ -514,6 +528,7 @@ pub(crate) async fn listen_once(
         whoami,
         listen_self,
         output,
+        thread: thread.map(|thread| thread.to_owned()),
     };
 
     client.add_event_handler_context(context.clone());
@@ -581,6 +596,7 @@ pub(crate) async fn listen_forever(
     listen_self: bool, // listen to my own messages?
     whoami: OwnedUserId,
     output: Output,
+    thread: Option<&EventId>,
 ) -> Result<(), Error> {
     info!(
         "mclient::listen_forever(): listen_self {}, room {}",
@@ -591,6 +607,7 @@ pub(crate) async fn listen_forever(
         whoami,
         listen_self,
         output,
+        thread: thread.map(|thread| thread.to_owned()),
     };
 
     client.add_event_handler_context(context.clone());
@@ -918,6 +935,7 @@ pub(crate) async fn listen_tail(
         whoami: whoami.clone(),
         listen_self,
         output,
+        thread: thread.map(|thread| thread.to_owned()),
     };
     let ctx = Ctx(context);
 
@@ -967,6 +985,7 @@ pub(crate) async fn listen_all(
     listen_self: bool,       // listen to my own messages?
     whoami: OwnedUserId,
     output: Output,
+    thread: Option<&EventId>,
 ) -> Result<(), Error> {
     if roomnames.is_empty() {
         return Err(Error::MissingRoom);
@@ -980,6 +999,7 @@ pub(crate) async fn listen_all(
         whoami,
         listen_self,
         output,
+        thread: thread.map(|thread| thread.to_owned()),
     };
 
     client.add_event_handler_context(context.clone());
@@ -1106,7 +1126,7 @@ pub(crate) async fn listen_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use matrix_sdk::ruma::{events::relation::Thread, events::room::message::Relation, EventId};
+    use matrix_sdk::ruma::{events::relation::Thread, events::room::message::Relation};
 
     #[test]
     fn test_thread_note_names_the_root_only_inside_a_thread() {
@@ -1115,5 +1135,16 @@ mod tests {
         let root = EventId::parse("$root").unwrap();
         content.relates_to = Some(Relation::Thread(Thread::plain(root.clone(), root)));
         assert_eq!(thread_note(&content), ", thread root \"$root\"");
+    }
+
+    #[test]
+    fn test_in_thread() {
+        let mut content = RoomMessageEventContent::text_plain("hello");
+        let root = EventId::parse("$root").unwrap();
+        let other = EventId::parse("$other").unwrap();
+        assert!(!in_thread(&content, &root));
+        content.relates_to = Some(Relation::Thread(Thread::plain(root.clone(), root.clone())));
+        assert!(in_thread(&content, &root));
+        assert!(!in_thread(&content, &other));
     }
 }
