@@ -4499,6 +4499,7 @@ mod tests {
             "room".to_string(),
             "#room:other.org".to_string(),
             "!irywieryiwre".to_string(),
+            "!irywieryiwre:other.org".to_string(),
             "!9jgx65CdGz1ZuqZ1DIS8Gj_zkCo2osIxxiZCuFBUzac".to_string(),
             " ".to_string(),
         ];
@@ -4510,6 +4511,7 @@ mod tests {
                 "#room:example.org",
                 "#room:other.org",
                 "!irywieryiwre:example.org",
+                "!irywieryiwre:other.org",
                 "!9jgx65CdGz1ZuqZ1DIS8Gj_zkCo2osIxxiZCuFBUzac",
             ]
         );
