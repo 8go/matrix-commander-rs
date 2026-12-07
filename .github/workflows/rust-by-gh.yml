@@ -47,7 +47,7 @@ jobs:
           echo "Rust says: "
           rustc -vV
           echo "GCC says: $(gcc --version | head -1)"
-          gcc -Q --help=target | grep -E '^\s+-march=' || true
+          gcc -Q --help=target | grep -E '^\s+-march='
           echo "uname says: $(uname -m)"
           CCARCH=x86_64-unknown-linux-gnu
           cargo build --release
