@@ -36,9 +36,18 @@ jobs:
       # if: startsWith(github.ref, 'refs/tags/')
 
     - name: Build
+      env:
+          # Build the C dependencies (e.g. the bundled SQLite) for baseline x86-64.
+          # The runner's compiler may otherwise target a newer x86-64 level, and the
+          # binary then dies with SIGILL on CPUs without AVX2/BMI (see #293).
+          # The target-specific names leave the cross builds untouched.
+          CFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64"
+          CXXFLAGS_x86_64_unknown_linux_gnu: "-march=x86-64"
       run: |
           echo "Rust says: "
           rustc -vV
+          echo "GCC says: $(gcc --version | head -1)"
+          gcc -Q --help=target | grep -E '^\s+-march='
           echo "uname says: $(uname -m)"
           CCARCH=x86_64-unknown-linux-gnu
           cargo build --release
