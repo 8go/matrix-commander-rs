@@ -342,7 +342,9 @@ Options:
           matrix- commander, and matrix-commander stays active, sending all
           input instantly. If you want to send the literal letter '_' then
           escape it and send '\_'. '_' can be used only once. And either '-' or
-          '_' can be used
+          '_' can be used. Use '--thread' to send the messages into a thread.
+          The event id of each sent message is printed, together with the id of
+          the room it was sent to
 
       --markdown
           Specify the message format as Markdown. Details:: There are 3 message
@@ -381,6 +383,20 @@ Options:
           options and similar. Most actions also support room aliases or local
           canonical short aliases instead of room ids. Using a room id is
           always faster than using a room alias
+
+      --thread <EVENT_ID>
+          Send the messages into a thread. Details:: '--thread' takes one
+          argument, the event id of the root of the thread. The root is the
+          message the thread hangs on, e.g. the question that was asked. If the
+          root has no thread yet, a new thread is started. Use it with
+          '--message', '--tail' or '--listen'. For sending, and for '--tail',
+          give exactly one '--room', because a thread lives in a single room.
+          It is not used for '--file'. Event ids are printed when a message is
+          sent, and by '--tail' and '--listen'. Add '--listen-self' to the
+          latter to see the ids of your own messages. Event ids start with a
+          '$' sign. Quote the id, or escape the '$' with a backslash, because
+          some shells use '$' for variables. Example: --thread
+          '$x7FgDqW0bZUsxyPngDcWQN' or --thread \$x7FgDqW0bZUsxyPngDcWQN
 
   -f, --file [<FILE>...]
           Send one or multiple files (e.g. PDF, DOC, MP4). Details:: First
@@ -450,7 +466,9 @@ Options:
           tail'. The option 'all' gets all messages available, old and new.
           Unlike 'once' and 'forever' that listen in ALL rooms, 'tail' and
           'all' listen only to the room specified in the credentials file or
-          the --room options
+          the --room options. Messages that are part of a thread name the root
+          of their thread. With '--thread <EVENT_ID>' only the messages of that
+          thread are printed
 
           Possible values:
           - never:   Never: Indicates to not listen, default
@@ -476,7 +494,10 @@ Options:
           is not set it will print less than N messages in many cases because N
           messages are obtained, but some of them are discarded by default if
           they are from the user itself. Look at '--listen' as this option is
-          related to '--tail'
+          related to '--tail'. Messages that are part of a thread name the root
+          of their thread. With '--thread <EVENT_ID>' it reads that thread of
+          the room instead: the root of the thread and up to N of its replies,
+          oldest first
 
           [default: 0]
 

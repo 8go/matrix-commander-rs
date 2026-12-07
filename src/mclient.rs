@@ -44,6 +44,7 @@ use matrix_sdk::{
         api::client::room::Visibility,
         api::client::uiaa,
         api::client::uiaa::MatrixUserIdentifier,
+        events::relation::Thread,
         events::room::encryption::RoomEncryptionEventContent,
         // OwnedRoomOrAliasId, OwnedServerName,
         // device_id,
@@ -58,6 +59,7 @@ use matrix_sdk::{
             // RedactedRoomMessageEventContent, RoomMessageEvent,
             // OriginalSyncRoomEncryptedEvent,
             // RedactedSyncRoomMessageEvent,
+            Relation,
             RoomMessageEventContent,
             // SyncRoomMessageEvent,
             TextMessageEventContent,
@@ -76,7 +78,9 @@ use matrix_sdk::{
         // MxcUri,
         // DeviceId,
         // room_id, session_id, user_id,
+        EventId,
         OwnedDeviceId,
+        OwnedEventId,
         OwnedMxcUri,
         OwnedRoomAliasId,
         OwnedRoomId,
@@ -2472,8 +2476,36 @@ pub(crate) async fn delete_devices(
     }
 }
 
+/// The relation that makes a message a part of the thread that hangs on the
+/// root event.
+/// The message is not a reply to a specific event, so 'm.in_reply_to' is only
+/// the fallback for clients that don't know threads. It points to the root,
+/// as it does for the first message of a thread.
+fn thread_relation(root: &EventId) -> Thread {
+    Thread::plain(root.to_owned(), root.to_owned())
+}
+
+/// Turn an event id as given on the command line into a real event id.
+/// As for the '!' of room ids, a '\' is accepted as an escape of the '$'
+/// that event ids start with.
+pub(crate) fn parse_event_id(id: &str, option: &'static str) -> Result<OwnedEventId, Error> {
+    match EventId::parse(id.replace("\\$", "$")) {
+        Ok(event_id) => Ok(event_id),
+        Err(ref e) => {
+            error!(
+                "Error: invalid event id {:?} for {}. Error reported is {:?}.",
+                id, option, e
+            );
+            Error::custom("Invalid event id given on the command line")
+        }
+    }
+}
+
 /// Send one or more text message
 /// supporting various formats and types.
+/// With `thread` set, the messages are sent into the thread
+/// that hangs on that root event.
+/// For each sent message its event id and room id are printed.
 pub(crate) async fn message(
     client: &Client,
     msgs: &[String],
@@ -2483,14 +2515,32 @@ pub(crate) async fn message(
     notice: bool,
     emote: bool,
     html: bool,
+    thread: Option<&str>,
+    output: Output,
 ) -> Result<(), Error> {
     debug!(
-        "In message(): roomnames are {:?}, msgs are {:?}",
-        roomnames, msgs
+        "In message(): roomnames are {:?}, msgs are {:?}, thread is {:?}",
+        roomnames, msgs, thread
     );
     if roomnames.is_empty() {
         return Err(Error::InvalidRoom);
     }
+    // A thread lives in exactly one room.
+    let thread = match thread {
+        Some(root) => {
+            if roomnames.len() != 1 {
+                error!(
+                    "Error: --thread needs exactly one room, but {} rooms are given.",
+                    roomnames.len()
+                );
+                return Err(Error::UnsupportedCliParameter(
+                    "--thread needs exactly one --room",
+                ));
+            }
+            Some(parse_event_id(root, "--thread")?)
+        }
+        None => None,
+    };
     let mut fmsgs: Vec<MessageType> = Vec::new(); // formatted msgs
     let mut fmt_msg: String;
     for msg in msgs.iter() {
@@ -2554,8 +2604,22 @@ pub(crate) async fn message(
         debug!("In message(): parsed room name is {:?}", proom);
         let room = client.get_room(&proom).ok_or(Error::InvalidRoom)?;
         for fmsg in fmsgs.iter() {
-            match room.send(RoomMessageEventContent::new(fmsg.clone())).await {
-                Ok(response) => debug!("message send successful {:?}", response),
+            let mut content = RoomMessageEventContent::new(fmsg.clone());
+            if let Some(root) = &thread {
+                content.relates_to = Some(Relation::Thread(thread_relation(root)));
+            }
+            match room.send(content).await {
+                Ok(sent) => {
+                    debug!("message send successful {:?}", sent);
+                    print_json(
+                        &json::object!(
+                            event_id: sent.response.event_id.as_str(),
+                            room_id: proom.as_str(),
+                        ),
+                        output,
+                        false,
+                    );
+                }
                 Err(ref e) => {
                     error!("message send returned error {:?}", e);
                     err_count += 1;
@@ -2981,5 +3045,46 @@ pub(crate) async fn media_mxc_to_http(
         Ok(())
     } else {
         Err(Error::MediaMxcToHttpFailed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_thread_relation_points_to_root() {
+        let root = EventId::parse("$root").unwrap();
+        let mut content = RoomMessageEventContent::text_plain("in the thread");
+        content.relates_to = Some(Relation::Thread(thread_relation(&root)));
+        let json: serde_json::Value = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "body": "in the thread",
+                "msgtype": "m.text",
+                "m.relates_to": {
+                    "rel_type": "m.thread",
+                    "event_id": "$root",
+                    "m.in_reply_to": { "event_id": "$root" },
+                    "is_falling_back": true
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn test_parse_event_id() {
+        let id = "$x7FgDqW0bZUsxyPngDcWQN-_";
+        assert_eq!(parse_event_id(id, "--thread").unwrap().as_str(), id);
+        // '\' may escape the '$', as it may escape the '!' of room ids.
+        assert_eq!(
+            parse_event_id(r"\$x7FgDqW0bZUsxyPngDcWQN-_", "--thread")
+                .unwrap()
+                .as_str(),
+            id
+        );
+        assert!(parse_event_id("x7FgDqW0bZUsxyPngDcWQN-_", "--thread").is_err());
+        assert!(parse_event_id("", "--thread").is_err());
     }
 }
