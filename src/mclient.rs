@@ -1392,20 +1392,15 @@ pub(crate) async fn room_create(
                 debug!("create_room succeeded, result is {:?}.", created_room);
                 // The join rules of a freshly created room are only known locally
                 // once the room came down a sync. A sync right after create_room
-                // may return before that, so long-poll up to 3 times, so that
+                // may return before that, so long-poll once (up to 10 s), so that
                 // is_public() reports what the server actually set.
-                let mut tries = 0;
-                while created_room.is_public().is_none() && tries < 3 {
-                    tries += 1;
-                    match client
-                        .sync_once(SyncSettings::new().timeout(Duration::from_secs(10)))
-                        .await
-                    {
-                        Ok(_) => debug!("Synced after create_room, try {}.", tries),
-                        Err(ref e) => {
-                            warn!("Sync after create_room failed: {:?}.", e);
-                            break;
-                        }
+                match client
+                    .sync_once(SyncSettings::new().timeout(Duration::from_secs(10)))
+                    .await
+                {
+                    Ok(_) => debug!("Synced after create_room."),
+                    Err(ref e) => {
+                        warn!("Sync after create_room failed: {:?}.", e);
                     }
                 }
                 print_json(
