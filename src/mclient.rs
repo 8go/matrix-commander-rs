@@ -80,10 +80,14 @@ use matrix_sdk::{
         OwnedMxcUri,
         OwnedRoomAliasId,
         OwnedRoomId,
+        OwnedRoomOrAliasId,
+        OwnedServerName,
         // UInt,
         OwnedUserId,
         RoomAliasId,
         RoomId,
+        RoomOrAliasId,
+        ServerName,
         UserId,
     },
     Client,
@@ -135,6 +139,66 @@ pub(crate) fn is_hashed_room_id(room: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Complete partial room id or partial room alias without resolving aliases.
+/// !irywieryiwre => !irywieryiwre:matrix.server.com
+/// john => #john:matrix.server.com
+/// #john => #john:matrix.server.com
+/// #john:matrix.server.com => #john:matrix.server.com
+/// A room id of room version 12 or later is already complete and is kept as it is.
+/// Returns true if the result is a room alias that can still be resolved.
+fn complete_room_id_or_alias(room: &mut String, default_host: &str) -> bool {
+    room.retain(|c| !c.is_whitespace());
+    if room.starts_with('@') {
+        error!(
+            "This room alias or id {:?} starts with an at sign. \
+            @ are used for user ids, not room id or room aliases. \
+            This will fail later.",
+            room
+        );
+        return false;
+    }
+    if !room.starts_with('#') && !room.starts_with('!') {
+        room.insert(0, '#');
+    }
+    if !room.contains(':') {
+        if is_hashed_room_id(room) {
+            // A room id of room version 12 or later is complete without a server part.
+            // Appending the homeserver would turn it into an id of a room that does not exist.
+            debug!(
+                "Room id {:?} has no server part, keeping it as it is.",
+                room
+            );
+            return false;
+        }
+        room.push(':');
+        room.push_str(default_host);
+    }
+    // now we either full room id or full room alias id
+    if room.starts_with('!') {
+        return false;
+    }
+    if room.starts_with("\\!") {
+        room.remove(0); // remove escape
+        return false;
+    }
+    if room.starts_with("\\#") {
+        room.remove(0); // remove escape
+        return false;
+    }
+    true
+}
+
+/// Convert partial room ids and partial room aliases to full room ids
+/// or full room aliases. Aliases are not resolved, see
+/// complete_room_id_or_alias().
+pub(crate) fn convert_to_full_room_or_alias_ids(vecstr: &mut Vec<String>, default_host: &str) {
+    vecstr.retain(|x| !x.trim().is_empty());
+    for el in vecstr.iter_mut() {
+        complete_room_id_or_alias(el, default_host);
+    }
+    vecstr.retain(|x| !x.trim().is_empty());
+}
+
 /// Convert partial room id, partial room alias, room alias to
 /// full room id.
 /// !irywieryiwre => !irywieryiwre:matrix.server.com
@@ -148,42 +212,7 @@ pub(crate) async fn convert_to_full_room_id(
     room: &mut String,
     default_host: &str,
 ) {
-    room.retain(|c| !c.is_whitespace());
-    if room.starts_with('@') {
-        error!(
-            "This room alias or id {:?} starts with an at sign. \
-            @ are used for user ids, not room id or room aliases. \
-            This will fail later.",
-            room
-        );
-        return;
-    }
-    if !room.starts_with('#') && !room.starts_with('!') {
-        room.insert(0, '#');
-    }
-    if !room.contains(':') {
-        if is_hashed_room_id(room) {
-            // A room id of room version 12 or later is complete without a server part.
-            // Appending the homeserver would turn it into an id of a room that does not exist.
-            debug!(
-                "Room id {:?} has no server part, keeping it as it is.",
-                room
-            );
-            return;
-        }
-        room.push(':');
-        room.push_str(default_host);
-    }
-    // now we either full room id or full room alias id
-    if room.starts_with('!') {
-        return;
-    }
-    if room.starts_with("\\!") {
-        room.remove(0); // remove escape
-        return;
-    }
-    if room.starts_with("\\#") {
-        room.remove(0); // remove escape
+    if !complete_room_id_or_alias(room, default_host) {
         return;
     }
 
@@ -1653,48 +1682,65 @@ pub(crate) async fn room_invite(
 }
 
 /// Join itself into room(s).
+/// Rooms can be given as room ids or room aliases. Aliases are resolved
+/// by the homeserver, which then also knows which servers to join through.
+/// Server names given in via are passed along, they are needed to join a
+/// room by its id if the homeserver does not know the room yet, especially
+/// for rooms of room version 12 whose ids have no server part.
 /// There is no output to stdout except debug and logging information.
 /// If successful nothing will be output.
 pub(crate) async fn room_join(
     client: &Client,
-    room_ids: &[String], // list of room ids
-    _output: Output,     // how to format output, currently no output
+    rooms: &[String], // list of room ids or room aliases
+    via: &[String],   // list of server names to join through
+    _output: Output,  // how to format output, currently no output
 ) -> Result<(), Error> {
-    debug!("Joining itself into room(s): rooms={:?}", room_ids);
+    debug!(
+        "Joining itself into room(s): rooms={:?}, via={:?}",
+        rooms, via
+    );
     let mut err_count = 0u32;
-    // convert Vec of strings into a slice of array of OwnedRoomIds
-    let mut roomids: Vec<OwnedRoomId> = Vec::new();
-    for room_id in room_ids {
-        roomids.push(
-            match RoomId::parse(<std::string::String as AsRef<str>>::as_ref(
-                &room_id.replace("\\!", "!"),
-            )) {
-                // remove possible escape
-                Ok(id) => id,
-                Err(ref e) => {
-                    error!(
-                        "Error: invalid room id {:?}. Error reported is {:?}.",
-                        room_id, e
-                    );
-                    err_count += 1;
-                    continue;
-                }
-            },
-        );
+    let mut servers: Vec<OwnedServerName> = Vec::new();
+    for server in via {
+        match ServerName::parse(server.trim()) {
+            Ok(name) => servers.push(name),
+            Err(ref e) => {
+                error!(
+                    "Error: invalid server name {:?}. Error reported is {:?}.",
+                    server, e
+                );
+                err_count += 1;
+            }
+        }
+    }
+    // convert Vec of strings into a Vec of OwnedRoomOrAliasIds
+    let mut roomids: Vec<OwnedRoomOrAliasId> = Vec::new();
+    for room in rooms {
+        // remove possible escape
+        match RoomOrAliasId::parse(room.replace("\\!", "!").replace("\\#", "#")) {
+            Ok(id) => roomids.push(id),
+            Err(ref e) => {
+                error!(
+                    "Error: invalid room id or alias {:?}. Error reported is {:?}.",
+                    room, e
+                );
+                err_count += 1;
+            }
+        }
     }
     if roomids.is_empty() {
         error!("No valid rooms. Cannot join any room. Giving up.");
         return Err(Error::JoinRoomFailed);
     }
     for (i, id) in roomids.iter().enumerate() {
-        debug!("In position {} we have room id {:?}.", i, id,);
-        match client.join_room_by_id(id).await {
-            Ok(_) => {
-                info!("Joined room {:?} successfully.", id);
+        debug!("In position {} we have room id or alias {:?}.", i, id,);
+        match client.join_room_by_id_or_alias(id, &servers).await {
+            Ok(room) => {
+                info!("Joined room {:?} ({:?}) successfully.", id, room.room_id());
             }
             Err(ref e) => {
                 error!(
-                    "Error: failed to room {:?}. join_room_by_id() returned error {:?}.",
+                    "Error: failed to join room {:?}. join_room_by_id_or_alias() returned error {:?}.",
                     id, e
                 );
                 err_count += 1;

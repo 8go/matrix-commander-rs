@@ -46,6 +46,7 @@ Options:
       --room-forget [<ROOM>...]
       --room-invite [<ROOM>...]
       --room-join [<ROOM>...]
+      --via [<SERVER>...]
       --room-ban [<ROOM>...]
       --room-unban [<ROOM>...]
       --room-kick [<ROOM>...]

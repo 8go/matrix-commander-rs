@@ -79,14 +79,14 @@ use matrix_sdk::{
 mod mclient;
 use crate::mclient::{
     bootstrap, convert_to_full_alias_ids, convert_to_full_mxc_uris, convert_to_full_room_id,
-    convert_to_full_room_ids, convert_to_full_user_ids, delete_devices_pre, devices, file,
-    get_avatar, get_avatar_url, get_display_name, get_masterkey, get_profile, get_room_info,
-    invited_rooms, is_hashed_room_id, joined_members, joined_rooms, left_rooms, login, logout,
-    logout_local, media_delete, media_download, media_mxc_to_http, media_upload, message,
-    replace_star_with_rooms, restore_credentials, restore_login, room_ban, room_create,
-    room_enable_encryption, room_forget, room_get_state, room_get_visibility, room_invite,
-    room_join, room_kick, room_leave, room_resolve_alias, room_unban, rooms, set_avatar,
-    set_avatar_url, set_display_name, unset_avatar_url, verify,
+    convert_to_full_room_ids, convert_to_full_room_or_alias_ids, convert_to_full_user_ids,
+    delete_devices_pre, devices, file, get_avatar, get_avatar_url, get_display_name, get_masterkey,
+    get_profile, get_room_info, invited_rooms, is_hashed_room_id, joined_members, joined_rooms,
+    left_rooms, login, logout, logout_local, media_delete, media_download, media_mxc_to_http,
+    media_upload, message, replace_star_with_rooms, restore_credentials, restore_login, room_ban,
+    room_create, room_enable_encryption, room_forget, room_get_state, room_get_visibility,
+    room_invite, room_join, room_kick, room_leave, room_resolve_alias, room_unban, rooms,
+    set_avatar, set_avatar_url, set_display_name, unset_avatar_url, verify,
 };
 
 // import matrix-sdk Client related code related to receiving messages and listening
@@ -1517,16 +1517,30 @@ pub struct Args {
 
     /// Join one or multiple rooms.
     /// Details::
-    /// One or multiple room
+    /// One or multiple room ids or room
     /// aliases can be specified. The room (or multiple ones)
     /// provided in the arguments will be joined. The user
     /// must have permissions to join these rooms.
     /// Use the shortcut '-' to specify the preconfigured
     /// default room of 'matrix-commander-rs' as room.
+    /// To join a room by its id that your homeserver does not
+    /// know yet, give one or more servers to join through with
+    /// --via. This is needed in particular for rooms of room
+    /// version 12, whose ids have no server part.
     /// Note, no --user on this feature as the user is
     /// always the user of 'matrix-commander-rs'.
     #[arg(long, num_args(0..), value_name = "ROOM", )]
     room_join: Vec<String>,
+
+    /// Servers to join through, used with --room-join.
+    /// Details::
+    /// Specify one or more server names, e.g.
+    /// 'matrix.org', that are already participating in the room.
+    /// Room links often carry them, e.g. as 'via' parameters
+    /// in a matrix.to link. They are used for all rooms given
+    /// to --room-join.
+    #[arg(long, num_args(0..), value_name = "SERVER", )]
+    via: Vec<String>,
 
     /// Ban one ore more users from one or more rooms.
     /// Details::
@@ -2041,6 +2055,7 @@ impl Args {
             room_forget: Vec::new(),
             room_invite: Vec::new(),
             room_join: Vec::new(),
+            via: Vec::new(),
             room_ban: Vec::new(),
             room_unban: Vec::new(),
             room_kick: Vec::new(),
@@ -3255,7 +3270,7 @@ pub(crate) async fn cli_room_invite(client: &Client, ap: &Args) -> Result<(), Er
 /// Handle the --room-join CLI argument
 pub(crate) async fn cli_room_join(client: &Client, ap: &Args) -> Result<(), Error> {
     info!("Room-join chosen.");
-    crate::room_join(client, &ap.room_join, ap.output).await
+    crate::room_join(client, &ap.room_join, &ap.via, ap.output).await
 }
 
 /// Handle the --room-ban CLI argument
@@ -3577,6 +3592,7 @@ async fn main() -> Result<(), Error> {
     debug!("room-forget option is {:?}", ap.room_forget);
     debug!("room-invite option is {:?}", ap.room_invite);
     debug!("room-join option is {:?}", ap.room_join);
+    debug!("via option is {:?}", ap.via);
     debug!("room-ban option is {:?}", ap.room_ban);
     debug!("room-unban option is {:?}", ap.room_unban);
     debug!("room-kick option is {:?}", ap.room_kick);
@@ -3801,7 +3817,7 @@ async fn main() -> Result<(), Error> {
             convert_to_full_room_ids(&client, &mut ap.room_invite, hostname).await; // convert short ids, short aliases and aliases to full room ids
 
             replace_minus_with_default_room(&mut ap.room_join, &default_room); // convert '-' to default room
-            convert_to_full_room_ids(&client, &mut ap.room_join, hostname).await; // convert short ids, short aliases and aliases to full room ids
+            convert_to_full_room_or_alias_ids(&mut ap.room_join, hostname); // convert short ids and short aliases to full room ids and full aliases, aliases are resolved by the homeserver when joining
 
             replace_minus_with_default_room(&mut ap.room_ban, &default_room); // convert '-' to default room
             convert_to_full_room_ids(&client, &mut ap.room_ban, hostname).await; // convert short ids, short aliases and aliases to full room ids
@@ -4466,6 +4482,31 @@ mod tests {
         let mut room = format!("!{}", "a".repeat(42));
         aw!(convert_to_full_room_id(&client, &mut room, "example.org"));
         assert_eq!(room, format!("!{}:example.org", "a".repeat(42)));
+    }
+
+    #[test]
+    fn test_convert_to_full_room_or_alias_ids_keeps_aliases() {
+        let mut rooms = vec![
+            "#room".to_string(),
+            "room".to_string(),
+            "#room:other.org".to_string(),
+            "!irywieryiwre".to_string(),
+            "!irywieryiwre:other.org".to_string(),
+            "!9jgx65CdGz1ZuqZ1DIS8Gj_zkCo2osIxxiZCuFBUzac".to_string(),
+            " ".to_string(),
+        ];
+        convert_to_full_room_or_alias_ids(&mut rooms, "example.org");
+        assert_eq!(
+            rooms,
+            vec![
+                "#room:example.org",
+                "#room:example.org",
+                "#room:other.org",
+                "!irywieryiwre:example.org",
+                "!irywieryiwre:other.org",
+                "!9jgx65CdGz1ZuqZ1DIS8Gj_zkCo2osIxxiZCuFBUzac",
+            ]
+        );
     }
 
     #[test]

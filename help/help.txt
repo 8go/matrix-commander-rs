@@ -104,6 +104,8 @@ Options:
           Invite one ore more users to join one or more rooms.
       --room-join [<ROOM>...]
           Join one or multiple rooms.
+      --via [<SERVER>...]
+          Servers to join through, used with --room-join.
       --room-ban [<ROOM>...]
           Ban one ore more users from one or more rooms.
       --room-unban [<ROOM>...]
