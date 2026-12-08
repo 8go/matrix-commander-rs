@@ -1390,6 +1390,19 @@ pub(crate) async fn room_create(
         match client.create_room(request).await {
             Ok(created_room) => {
                 debug!("create_room succeeded, result is {:?}.", created_room);
+                // The join rules of a freshly created room are only known locally
+                // once the room came down a sync. A sync right after create_room
+                // may return before that, so long-poll once (up to 10 s), so that
+                // is_public() reports what the server actually set.
+                match client
+                    .sync_once(SyncSettings::new().timeout(Duration::from_secs(10)))
+                    .await
+                {
+                    Ok(_) => debug!("Synced after create_room."),
+                    Err(ref e) => {
+                        warn!("Sync after create_room failed: {:?}.", e);
+                    }
+                }
                 print_json(
                     &json::object!(
                         room_id: created_room.room_id().to_string(),
@@ -1399,10 +1412,10 @@ pub(crate) async fn room_create(
                         invited: <std::string::String as AsRef<str>>::as_ref(&users2[i]),
                         direct: created_room.is_direct().await.unwrap_or(is_dm),
                         encrypted: format!("{:?}", created_room.encryption_state()),
-                        visibility: if created_room.is_public().unwrap() {
-                            "Public"
-                        } else {
-                            "Private"
+                        visibility: match created_room.is_public() {
+                            Some(true) => "Public",
+                            Some(false) => "Private",
+                            None => "Unknown",
                         },
                     ),
                     output,
@@ -1918,17 +1931,20 @@ pub(crate) async fn room_kick(
     }
 }
 
-/// Utility function to print visibility of a single room
+/// Utility function to print visibility of a single room.
+/// If the join rules of the room are not known locally (yet),
+/// the visibility is printed as "unknown" or null.
 fn print_room_visibility(room_id: &OwnedRoomId, room: &Room, output: Output) {
+    let public = room.is_public();
     match output {
         Output::Text => {
             println!(
                 "Room:    {:?}    {:?}",
                 room_id,
-                if room.is_public().unwrap() {
-                    "public"
-                } else {
-                    "private"
+                match public {
+                    Some(true) => "public",
+                    Some(false) => "private",
+                    None => "unknown",
                 },
             )
         }
@@ -1937,7 +1953,10 @@ fn print_room_visibility(room_id: &OwnedRoomId, room: &Room, output: Output) {
             println!(
                 "{{\"room_id\": {:?}, \"public\": {}}}",
                 room_id,
-                room.is_public().unwrap()
+                match public {
+                    Some(p) => p.to_string(),
+                    None => "null".to_string(),
+                }
             );
         }
     }
