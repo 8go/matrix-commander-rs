@@ -567,7 +567,7 @@ async fn create_client(homeserver: &Url, ap: &Args) -> Result<Client, Error> {
 /// Does bootstrap cross signing
 pub(crate) async fn bootstrap(client: &Client, ap: &mut Args) -> Result<(), Error> {
     let userid = &ap.creds.as_ref().unwrap().user_id.clone();
-    get_password(ap);
+    get_password(ap)?;
     if let Some(password) = &ap.password {
         let mut css = client.encryption().cross_signing_status().await;
         debug!("Client cross signing status before: {:?}", css);
@@ -2451,7 +2451,7 @@ pub(crate) async fn room_enable_encryption(
 /// If successful nothing will be output.
 pub(crate) async fn delete_devices_pre(client: &Client, ap: &mut Args) -> Result<(), Error> {
     debug!("Pre-processing for Deleting device(s)");
-    get_password(ap);
+    get_password(ap)?;
     if let Some(user) = ap.user.first() {
         if let Some(password) = &ap.password {
             let mut hasstar = false;

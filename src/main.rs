@@ -51,7 +51,7 @@ use std::cmp::Ordering;
 use std::env;
 use std::fmt::{self, Debug};
 use std::fs::{self, File};
-use std::io::{self, stdin, stdout, IsTerminal, Read, Write};
+use std::io::{self, stdin, stdout, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
@@ -2560,19 +2560,42 @@ pub fn contribute() {
     println!("{} crate. Safe!", get_prog_without_ext());
 }
 
+/// Reads one line of user input for the interactive login.
+/// Returns `Ok(None)` at end of input, e.g. if stdin is empty or closed.
+/// A read error is logged and returned, so that the caller stops
+/// instead of asking for the same input again and again.
+fn read_login_input(reader: &mut impl BufRead, option: &str) -> Result<Option<String>, Error> {
+    let mut input = String::new();
+    match reader.read_line(&mut input) {
+        Ok(0) => Ok(None),
+        Ok(_) => Ok(Some(input)),
+        Err(e) => {
+            error!("Error: Unable to read user input: {e}. Use '{option}' to provide the value.");
+            Err(Error::MissingCliParameter)
+        }
+    }
+}
+
+/// Logs that the input ended before a required login value was entered.
+fn end_of_login_input(what: &str, option: &str) -> Error {
+    error!(
+        "Error: End of input reached while waiting for the {what}. \
+        Use '{option}' to provide it when stdin is not interactive."
+    );
+    Error::MissingCliParameter
+}
+
 /// If necessary reads homeserver name for login and puts it into the Args.
 /// If already set via --homeserver option, then it does nothing.
-fn get_homeserver(ap: &mut Args) {
+fn get_homeserver(ap: &mut Args) -> Result<(), Error> {
     while ap.homeserver.is_none() {
         print!("Enter your Matrix homeserver (e.g. https://some.homeserver.org): ");
         if let Err(e) = io::stdout().flush() {
             warn!("Warning: Failed to flush stdout: {e}");
         }
-        let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
-            error!("Error: Unable to read user input");
-            continue; // Skip to the next iteration if reading input fails
-        }
+        let Some(input) = read_login_input(&mut io::stdin().lock(), "--homeserver")? else {
+            return Err(end_of_login_input("homeserver", "--homeserver"));
+        };
         let trimmed_input = input.trim();
         if trimmed_input.is_empty() {
             error!("Error: Empty homeserver name is not allowed!");
@@ -2597,21 +2620,20 @@ fn get_homeserver(ap: &mut Args) {
             }
         }
     }
+    Ok(())
 }
 
 /// If necessary reads user name for login and puts it into the Args.
 /// If already set via --user-login option, then it does nothing.
-fn get_user_login(ap: &mut Args) {
+fn get_user_login(ap: &mut Args) -> Result<(), Error> {
     while ap.user_login.is_none() {
         print!("Enter your Matrix username (e.g. john or @john:some.homeserver.org): ");
         if let Err(e) = io::stdout().flush() {
             warn!("Warning: Failed to flush stdout: {e}");
         }
-        let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
-            error!("Error: Unable to read user input");
-            continue; // Skip to the next iteration if reading input fails
-        }
+        let Some(input) = read_login_input(&mut io::stdin().lock(), "--user-login")? else {
+            return Err(end_of_login_input("username", "--user-login"));
+        };
         let trimmed_input = input.trim();
         if trimmed_input.is_empty() {
             error!("Error: Empty username is not allowed!");
@@ -2633,11 +2655,14 @@ fn get_user_login(ap: &mut Args) {
             ap.user_login = Some(full_username);
         }
     }
+    Ok(())
 }
 
 /// If necessary reads password for login and puts it into the Args.
 /// If already set via --password option, then it does nothing.
-fn get_password(ap: &mut Args) {
+/// The password is read from the terminal. If that fails, e.g. because
+/// there is no terminal or the user pressed Ctrl-D, an error is returned.
+fn get_password(ap: &mut Args) -> Result<(), Error> {
     while ap.password.is_none() {
         print!("Enter Matrix password for this user: ");
         // Flush stdout to ensure the prompt is displayed
@@ -2657,15 +2682,21 @@ fn get_password(ap: &mut Args) {
                 }
             }
             Err(e) => {
-                error!("Error reading password: {e}");
+                error!(
+                    "Error reading password: {e}. \
+                    Use '--password' to provide it when no terminal is available."
+                );
+                return Err(Error::MissingCliParameter);
             }
         }
     }
+    Ok(())
 }
 
 /// If necessary reads device for login and puts it into the Args.
 /// If already set via --device option, then it does nothing.
-fn get_device(ap: &mut Args) {
+/// At end of input the default device name is used.
+fn get_device(ap: &mut Args) -> Result<(), Error> {
     while ap.device.is_none() {
         print!(
             "Enter your desired name for the Matrix device that \
@@ -2675,11 +2706,7 @@ fn get_device(ap: &mut Args) {
         if let Err(e) = io::stdout().flush() {
             warn!("Warning: Failed to flush stdout: {e}");
         }
-        let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
-            error!("Error: Unable to read user input");
-            continue; // Skip to the next iteration if reading input fails
-        }
+        let input = read_login_input(&mut io::stdin().lock(), "--device")?.unwrap_or_default();
         let trimmed_input = input.trim();
         if trimmed_input.is_empty() {
             let bin_name = get_bin_name().to_string();
@@ -2690,11 +2717,13 @@ fn get_device(ap: &mut Args) {
             debug!("device is {trimmed_input}");
         }
     }
+    Ok(())
 }
 
 /// If necessary reads room_default for login and puts it into the Args.
 /// If already set via --room_default option, then it does nothing.
-fn get_room_default(ap: &mut Args) {
+/// At end of input no default room is set.
+fn get_room_default(ap: &mut Args) -> Result<(), Error> {
     while ap.room_default.is_none() {
         print!(
             "Enter name of one of your Matrix rooms that you want to use as default room \
@@ -2705,11 +2734,8 @@ fn get_room_default(ap: &mut Args) {
         if let Err(e) = io::stdout().flush() {
             warn!("Warning: Failed to flush stdout: {e}");
         }
-        let mut input = String::new();
-        if io::stdin().read_line(&mut input).is_err() {
-            error!("Error: Unable to read user input");
-            continue; // Skip to the next iteration if reading input fails
-        }
+        let input =
+            read_login_input(&mut io::stdin().lock(), "--room-default")?.unwrap_or_default();
         let trimmed_input = input.trim();
         if trimmed_input.is_empty() {
             debug!("No default room was specified.");
@@ -2742,6 +2768,7 @@ fn get_room_default(ap: &mut Args) {
             ap.room_default = Some(full_room);
         }
     }
+    Ok(())
 }
 
 /// A room is either specified with --room or the default from credentials file is used
@@ -2869,11 +2896,11 @@ pub(crate) async fn cli_login(ap: &mut Args) -> Result<(Client, Credentials), Er
         ));
     }
     // login is Login::Password
-    get_homeserver(ap);
-    get_user_login(ap);
-    get_password(ap);
-    get_device(ap); // human-readable device name
-    get_room_default(ap);
+    get_homeserver(ap)?;
+    get_user_login(ap)?;
+    get_password(ap)?;
+    get_device(ap)?; // human-readable device name
+    get_room_default(ap)?;
     // hide password from debug log file // ap.password
     info!(
         "Parameters for login are: {:?} {:?} {:?} {:?} {:?}",
@@ -4382,6 +4409,37 @@ mod tests {
         ($e:expr) => {
             tokio_test::block_on($e)
         };
+    }
+
+    #[test]
+    fn test_read_login_input_returns_none_at_end_of_input() {
+        let mut reader = io::Cursor::new(b"".as_slice());
+        assert!(matches!(
+            read_login_input(&mut reader, "--homeserver"),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn test_read_login_input_reads_lines_then_returns_none() {
+        let mut reader = io::Cursor::new(b"example.org\n\n".as_slice());
+        let first = read_login_input(&mut reader, "--homeserver").unwrap();
+        assert_eq!(first.as_deref(), Some("example.org\n"));
+        let second = read_login_input(&mut reader, "--homeserver").unwrap();
+        assert_eq!(second.as_deref(), Some("\n"));
+        assert!(matches!(
+            read_login_input(&mut reader, "--homeserver"),
+            Ok(None)
+        ));
+    }
+
+    #[test]
+    fn test_read_login_input_returns_error_on_invalid_input() {
+        let mut reader = io::Cursor::new(b"\xff\n".as_slice());
+        assert!(matches!(
+            read_login_input(&mut reader, "--homeserver"),
+            Err(Error::MissingCliParameter)
+        ));
     }
 
     #[test]
