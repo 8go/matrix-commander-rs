@@ -732,7 +732,7 @@ pub(crate) async fn listen_tail(
             options.from = from.clone();
             let msgs = jroom.messages(options).await?;
             chunk.extend(msgs.chunk);
-            if chunk.len() as u64 >= number || msgs.end.is_none() || msgs.end == from {
+            if chunk.len() as u64 >= number || msgs.end.is_none() {
                 break;
             }
             from = msgs.end;
