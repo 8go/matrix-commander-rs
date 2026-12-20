@@ -643,8 +643,9 @@ fn print_type_of<T>(_: &T) {
     println!("{}", std::any::type_name::<T>())
 }
 
-/// Smallest page to request in listen_tail(), so that a small --tail does not need
-/// one request per event that the server leaves out.
+/// Smallest page to request in listen_tail(). Synapse leaves out events (e.g. of
+/// ignored users) only after it has filled a page, so a page of just --tail events
+/// would come back short whenever one is left out, and need another request.
 const TAIL_MIN_PAGE_SIZE: u64 = 100;
 
 /// Get last N messages from some specified rooms once, then go on.
