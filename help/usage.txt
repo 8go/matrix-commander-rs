@@ -28,6 +28,7 @@ Options:
       --code
       --html
   -r, --room [<ROOM>...]
+      --thread <EVENT_ID>
   -f, --file [<FILE>...]
       --notice
       --emote
