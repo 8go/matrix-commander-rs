@@ -643,6 +643,11 @@ fn print_type_of<T>(_: &T) {
     println!("{}", std::any::type_name::<T>())
 }
 
+/// Smallest page to request in listen_tail(). Synapse leaves out events (e.g. of
+/// ignored users) only after it has filled a page, so a page of just --tail events
+/// would come back short whenever one is left out, and need another request.
+const TAIL_MIN_PAGE_SIZE: u64 = 100;
+
 /// Get last N messages from some specified rooms once, then go on.
 /// Listens to the room(s) specified in the argument, prints the last N messages.
 /// The read messages can be already read ones or new unread ones.
@@ -716,12 +721,24 @@ pub(crate) async fn listen_tail(
     let mut err_count = 0u32;
     let mut utd_count = 0u32;
     for roomid in roomids.iter() {
-        let mut options = MessagesOptions::backward(); // .from("t47429-4392820_219380_26003_2265");
-        options.limit = UInt::new(number).unwrap();
         let jroom = client.get_room(roomid.clone().as_ref()).unwrap();
-        let msgs = jroom.messages(options).await;
-        // debug!("\n\nmsgs = {:?} \n\n", msgs);
-        let chunk = msgs.unwrap().chunk;
+        // A page can be short or even empty although older events exist, e.g. when the
+        // server leaves out events of ignored users. Only a missing end token means
+        // that the start of the room has been reached.
+        let mut chunk = Vec::new();
+        let mut from = None;
+        loop {
+            let mut options = MessagesOptions::backward();
+            options.limit = UInt::new(number.max(TAIL_MIN_PAGE_SIZE)).unwrap();
+            options.from = from.clone();
+            let msgs = jroom.messages(options).await?;
+            chunk.extend(msgs.chunk);
+            if chunk.len() as u64 >= number || msgs.end.is_none() {
+                break;
+            }
+            from = msgs.end;
+        }
+        chunk.truncate(number as usize);
         for index in 0..chunk.len() {
             debug!(
                 "processing message {:?} out of {:?}",
