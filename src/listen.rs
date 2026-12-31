@@ -643,11 +643,6 @@ fn print_type_of<T>(_: &T) {
     println!("{}", std::any::type_name::<T>())
 }
 
-/// Smallest page to request in listen_tail(). Synapse leaves out events (e.g. of
-/// ignored users) only after it has filled a page, so a page of just --tail events
-/// would come back short whenever one is left out, and need another request.
-const TAIL_MIN_PAGE_SIZE: u64 = 100;
-
 /// Get last N messages from some specified rooms once, then go on.
 /// Listens to the room(s) specified in the argument, prints the last N messages.
 /// The read messages can be already read ones or new unread ones.
@@ -729,7 +724,7 @@ pub(crate) async fn listen_tail(
         let mut from = None;
         loop {
             let mut options = MessagesOptions::backward();
-            options.limit = UInt::new(number.max(TAIL_MIN_PAGE_SIZE)).unwrap();
+            options.limit = UInt::new(number).unwrap();
             options.from = from.clone();
             let msgs = jroom.messages(options).await?;
             chunk.extend(msgs.chunk);
