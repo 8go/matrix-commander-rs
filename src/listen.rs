@@ -716,12 +716,24 @@ pub(crate) async fn listen_tail(
     let mut err_count = 0u32;
     let mut utd_count = 0u32;
     for roomid in roomids.iter() {
-        let mut options = MessagesOptions::backward(); // .from("t47429-4392820_219380_26003_2265");
-        options.limit = UInt::new(number).unwrap();
         let jroom = client.get_room(roomid.clone().as_ref()).unwrap();
-        let msgs = jroom.messages(options).await;
-        // debug!("\n\nmsgs = {:?} \n\n", msgs);
-        let chunk = msgs.unwrap().chunk;
+        // A page can be short or even empty although older events exist, e.g. when the
+        // server leaves out events of ignored users. Only a missing end token means
+        // that the start of the room has been reached.
+        let mut chunk = Vec::new();
+        let mut from = None;
+        loop {
+            let mut options = MessagesOptions::backward();
+            options.limit = UInt::new(number).unwrap();
+            options.from = from.clone();
+            let msgs = jroom.messages(options).await?;
+            chunk.extend(msgs.chunk);
+            if chunk.len() as u64 >= number || msgs.end.is_none() {
+                break;
+            }
+            from = msgs.end;
+        }
+        chunk.truncate(number as usize);
         for index in 0..chunk.len() {
             debug!(
                 "processing message {:?} out of {:?}",
